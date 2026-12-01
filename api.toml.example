@@ -1,0 +1,7 @@
+db_port="5433"
+db_name="bank_core"
+db_host="localhost"
+port=":8081"
+ssl_mode="disable"
+time_zone="Asia/Dushanbe"
+log_level="info"

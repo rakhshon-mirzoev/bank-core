@@ -1,0 +1,5 @@
+.env
+*.toml
+
+/bin/
+*.exe
