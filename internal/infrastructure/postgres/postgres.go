@@ -33,19 +33,37 @@ type Config struct {
 	IdleInTxSessionTimeout time.Duration
 }
 
+const defaultConnectTimeout = 5 * time.Second
+
 func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.dsn())
 	if err != nil {
 		return nil, fmt.Errorf("parse pool cfg: %w", err)
 	}
 
-	poolCfg.MaxConns = cfg.MaxConns
-	poolCfg.MinConns = cfg.MinConns
-	poolCfg.MaxConnLifetime = cfg.MaxConnLifeTime
-	poolCfg.MaxConnLifetimeJitter = cfg.MaxConnLifeTime / 10
-	poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
-	poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
-	poolCfg.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+	// Нулевое значение = оставить значение pgx по умолчанию.
+	// Важно: HealthCheckPeriod = 0 роняет pgx в panic (time.NewTicker с нулевым интервалом).
+	if cfg.MaxConns > 0 {
+		poolCfg.MaxConns = cfg.MaxConns
+	}
+	if cfg.MinConns > 0 {
+		poolCfg.MinConns = cfg.MinConns
+	}
+	if cfg.MaxConnLifeTime > 0 {
+		poolCfg.MaxConnLifetime = cfg.MaxConnLifeTime
+		poolCfg.MaxConnLifetimeJitter = cfg.MaxConnLifeTime / 10
+	}
+	if cfg.MaxConnIdleTime > 0 {
+		poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
+	}
+	if cfg.HealthCheckPeriod > 0 {
+		poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
+	}
+	connectTimeout := cfg.ConnectTimeout
+	if connectTimeout <= 0 {
+		connectTimeout = defaultConnectTimeout
+	}
+	poolCfg.ConnConfig.ConnectTimeout = connectTimeout
 
 	params := poolCfg.ConnConfig.RuntimeParams
 	params["timezone"] = cfg.TimeZone
@@ -59,7 +77,7 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
 
-	poolCtx, cancel := context.WithTimeout(ctx, cfg.ConnectTimeout)
+	poolCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
 	if err := pool.Ping(poolCtx); err != nil {

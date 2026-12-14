@@ -61,13 +61,22 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	dbCfg := cfg.DB
+	db := cfg.DB
 	pool, err := postgres.NewPool(ctx, postgres.Config{
-		Host: dbCfg.Host, Port: dbCfg.Port, Name: dbCfg.Name,
-		User: dbCfg.User, Password: dbCfg.Password,
-		SslMode: dbCfg.SSLMode, TimeZone: dbCfg.TimeZone, AppName: "bankctl",
-		MaxConns: 1, ConnectTimeout: dbCfg.ConnectTimeout,
-		StatementTimeout: dbCfg.StatementTimeout, LockTimeout: dbCfg.LockTimeout,
+		Host:                   db.Host,
+		Port:                   db.Port,
+		Name:                   db.Name,
+		User:                   db.User,
+		Password:               db.Password,
+		SslMode:                db.SSLMode,
+		TimeZone:               db.TimeZone,
+		AppName:                "bankctl",
+		MaxConns:               1,
+		HealthCheckPeriod:      db.HealthCheckPeriod,
+		ConnectTimeout:         db.ConnectTimeout,
+		StatementTimeout:       db.StatementTimeout,
+		LockTimeout:            db.LockTimeout,
+		IdleInTxSessionTimeout: db.IdleInTxSessionTimeout,
 	})
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
