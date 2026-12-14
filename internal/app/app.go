@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	usermodel "github.com/rakhshon-mirzoev/bank-core/internal/users/model"
 )
 
 type App struct {
@@ -23,29 +26,57 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		logger = slog.Default()
 	}
 
-	pool, err := postgres.NewPool(ctx, cfg)
+	pool, err := postgres.NewPool(ctx, postgresConfig(cfg.DB))
 	if err != nil {
 		return nil, fmt.Errorf("initialize PostgreSQL: %w", err)
 	}
 
 	repositories := newRepositories(pool)
-	services := newServices(repositories)
+	services, err := newServices(cfg.Auth, repositories, logger)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
 	handlers := newHandlers(services, logger)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/accounts", handlers.accounts.OpenAccount)
-	mux.HandleFunc("/api/v1/customers", handlers.customers.CreateCustomer)
 
 	server := &http.Server{
 		Addr:              cfg.Port,
-		Handler:           mux,
+		Handler:           routes(handlers, services.tokens),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	return &App{
 		server: server,
 		pool:   pool,
 	}, nil
+}
+
+func routes(h handlers, tokens auth.TokenParser) http.Handler {
+	authn := auth.Authenticate(tokens)
+	customer := func(next http.HandlerFunc) http.Handler {
+		return authn(auth.RequireRole(usermodel.RoleCustomer)(next))
+	}
+	admin := func(next http.HandlerFunc) http.Handler {
+		return authn(auth.RequireRole(usermodel.RoleAdmin)(next))
+	}
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("POST /api/v1/auth/register", h.users.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", h.sessions.Login)
+	mux.HandleFunc("POST /api/v1/auth/refresh", h.sessions.Refresh)
+	mux.HandleFunc("POST /api/v1/auth/logout", h.sessions.Logout)
+
+	mux.Handle("GET /api/v1/me/accounts", customer(h.accounts.ListMyAccounts))
+	mux.Handle("POST /api/v1/me/accounts", customer(h.accounts.OpenMyAccount))
+
+	mux.Handle("POST /api/v1/admin/customers", admin(h.customers.CreateCustomer))
+	mux.Handle("POST /api/v1/admin/customers/{id}/accounts", admin(h.accounts.OpenForCustomer))
+
+	return mux
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -61,7 +92,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 		return fmt.Errorf("serve HTTP: %w", err)
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 
 		if err := a.server.Shutdown(shutdownCtx); err != nil {
@@ -84,4 +115,26 @@ func (a *App) Run(ctx context.Context) error {
 
 func (a *App) Close() {
 	a.pool.Close()
+}
+
+func postgresConfig(c config.DBConfig) postgres.Config {
+	return postgres.Config{
+		Host:                   c.Host,
+		Port:                   c.Port,
+		Name:                   c.Name,
+		User:                   c.User,
+		Password:               c.Password,
+		SslMode:                c.SSLMode,
+		TimeZone:               c.TimeZone,
+		AppName:                c.AppName,
+		MaxConns:               c.MaxConns,
+		MinConns:               c.MinConns,
+		MaxConnLifeTime:        c.MaxConnLifetime,
+		MaxConnIdleTime:        c.MaxConnIdleTime,
+		HealthCheckPeriod:      c.HealthCheckPeriod,
+		ConnectTimeout:         c.ConnectTimeout,
+		StatementTimeout:       c.StatementTimeout,
+		LockTimeout:            c.LockTimeout,
+		IdleInTxSessionTimeout: c.IdleInTxSessionTimeout,
+	}
 }

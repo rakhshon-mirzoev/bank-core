@@ -1,6 +1,18 @@
 package model
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+const CustomerStatusActive = "active"
+
+var (
+	ErrCustomerNotFound = errors.New("customer not found")
+	ErrCustomerInactive = errors.New("customer is not active")
+	ErrCurrencyNotFound = errors.New("currency not found")
+	ErrCurrencyInactive = errors.New("currency is not active")
+)
 
 type Account struct {
 	ID                int64     `json:"id"`

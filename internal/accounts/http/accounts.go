@@ -2,18 +2,19 @@ package accounthttp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
-	"unicode/utf8"
+	"strconv"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/model"
+	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
+	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 )
 
 type AccountService interface {
 	OpenAccount(ctx context.Context, customerID int64, currencyCode string) (model.Account, error)
+	ListCustomerAccounts(ctx context.Context, customerID int64) ([]model.Account, error)
 }
 
 type AccountHandler struct {
@@ -25,82 +26,98 @@ func NewAccountHandler(service AccountService, logger *slog.Logger) *AccountHand
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &AccountHandler{
-		service: service,
-		logger:  logger,
-	}
+	return &AccountHandler{service: service, logger: logger}
 }
 
+// В теле нет customer_id: кому открывать счёт, определяет токен (/me) или путь (/admin).
 type openAccountRequest struct {
-	CustomerID   int64  `json:"customer_id"`
 	CurrencyCode string `json:"currency_code"`
 }
 
-type errorResponse struct {
-	Error string `json:"error"`
+// OpenMyAccount — POST /api/v1/me/accounts: клиент открывает счёт себе.
+func (h *AccountHandler) OpenMyAccount(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := currentCustomerID(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	h.open(w, r, customerID)
 }
 
-func (h *AccountHandler) OpenAccount(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+// OpenForCustomer — POST /api/v1/admin/customers/{id}/accounts: операционист открывает счёт клиенту.
+func (h *AccountHandler) OpenForCustomer(w http.ResponseWriter, r *http.Request) {
+	customerID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || customerID <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid customer id")
+		return
+	}
+	h.open(w, r, customerID)
+}
+
+// ListMyAccounts — GET /api/v1/me/accounts.
+func (h *AccountHandler) ListMyAccounts(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := currentCustomerID(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusForbidden, "forbidden")
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
+	accounts, err := h.service.ListCustomerAccounts(r.Context(), customerID)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "list accounts", "error", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "could not list accounts")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, accounts)
+}
 
-	var request openAccountRequest
-	if err := decoder.Decode(&request); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON request"})
+func (h *AccountHandler) open(w http.ResponseWriter, r *http.Request, customerID int64) {
+	var req openAccountRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !validCurrencyCode(req.CurrencyCode) {
+		httpx.WriteError(w, http.StatusBadRequest, "currency_code must be a three-letter uppercase code")
 		return
 	}
 
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		if err == nil {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request must contain one JSON object"})
-		} else {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid data after JSON object"})
+	account, err := h.service.OpenAccount(r.Context(), customerID, req.CurrencyCode)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrCustomerNotFound):
+			httpx.WriteError(w, http.StatusNotFound, "customer not found")
+		case errors.Is(err, model.ErrCustomerInactive):
+			httpx.WriteError(w, http.StatusUnprocessableEntity, "customer is not active")
+		case errors.Is(err, model.ErrCurrencyNotFound), errors.Is(err, model.ErrCurrencyInactive):
+			httpx.WriteError(w, http.StatusUnprocessableEntity, "currency is not supported")
+		default:
+			h.logger.ErrorContext(r.Context(), "open account", "error", err)
+			httpx.WriteError(w, http.StatusInternalServerError, "could not open account")
 		}
 		return
 	}
 
-	if request.CustomerID <= 0 {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "customer_id must be positive"})
-		return
-	}
-	if !validCurrencyCode(request.CurrencyCode) {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "currency_code must be a three-letter uppercase code"})
-		return
-	}
+	httpx.WriteJSON(w, http.StatusCreated, account)
+}
 
-	account, err := h.service.OpenAccount(r.Context(), request.CustomerID, request.CurrencyCode)
-	if err != nil {
-		h.logger.Error("open account failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "could not open account"})
-		return
+// currentCustomerID берёт customer_id только из проверенного токена.
+func currentCustomerID(r *http.Request) (int64, bool) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok || p.CustomerID == nil {
+		return 0, false
 	}
-
-	writeJSON(w, http.StatusCreated, account)
+	return *p.CustomerID, true
 }
 
 func validCurrencyCode(code string) bool {
-	if utf8.RuneCountInString(code) != 3 {
+	if len(code) != 3 {
 		return false
 	}
-	for _, char := range code {
-		if char < 'A' || char > 'Z' {
+	for i := range len(code) {
+		if code[i] < 'A' || code[i] > 'Z' {
 			return false
 		}
 	}
 	return true
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		slog.Error("write HTTP response", "error", err)
-	}
 }

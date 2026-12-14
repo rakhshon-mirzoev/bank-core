@@ -1,9 +1,9 @@
-package repository_test
+package service_test
 
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
@@ -13,33 +13,34 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/model"
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/repository"
+	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/service"
+	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
 )
 
-func TestAccountCreate(t *testing.T) {
+func newService(pool *pgxpool.Pool) *service.AccountService {
+	return service.NewAccountService(repository.NewAccountRepository(pool), postgres.NewTxManager(pool))
+}
+
+func TestOpenAccount(t *testing.T) {
 	pool := testPool(t)
 	customerID := createCustomer(t, pool, "active")
-	accountNumber := "TEST-" + randomID(t)
 
-	repo := repository.NewAccountRepository(pool)
-	created, err := repo.Create(context.Background(), model.Account{
-		CustomerID:    customerID,
-		AccountNumber: accountNumber,
-		CurrencyCode:  "TJS",
-	})
+	created, err := newService(pool).OpenAccount(context.Background(), customerID, "TJS")
 	if err != nil {
-		t.Fatalf("Create() error = %v", err)
+		t.Fatalf("OpenAccount() error = %v", err)
 	}
 
 	if created.ID == 0 {
-		t.Fatal("Create() returned account with zero ID")
+		t.Fatal("OpenAccount() returned account with zero ID")
 	}
 	if created.CustomerID != customerID {
 		t.Errorf("CustomerID = %d, want %d", created.CustomerID, customerID)
 	}
-	if created.AccountNumber != accountNumber {
-		t.Errorf("AccountNumber = %q, want %q", created.AccountNumber, accountNumber)
+	if created.AccountNumber == "" {
+		t.Error("AccountNumber is empty")
 	}
 	if created.CurrencyCode != "TJS" {
 		t.Errorf("CurrencyCode = %q, want TJS", created.CurrencyCode)
@@ -54,42 +55,43 @@ func TestAccountCreate(t *testing.T) {
 		t.Error("CreatedAt is zero")
 	}
 
-	var ledgerAccountCount int
+	var normalSide string
 	err = pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		FROM ledger_accounts
-		WHERE customer_account_id = $1 AND currency_code = $2
-	`, created.ID, created.CurrencyCode).Scan(&ledgerAccountCount)
+		SELECT normal_side FROM ledger_accounts
+		WHERE customer_account_id = $1 AND currency_code = $2 AND account_type = 'customer'
+	`, created.ID, created.CurrencyCode).Scan(&normalSide)
 	if err != nil {
-		t.Fatalf("count ledger accounts: %v", err)
+		t.Fatalf("find ledger account: %v", err)
 	}
-	if ledgerAccountCount != 1 {
-		t.Errorf("ledger account count = %d, want 1", ledgerAccountCount)
+	if normalSide != "credit" {
+		t.Errorf("normal_side = %q, want credit", normalSide)
 	}
 }
 
-func TestAccountCreateRejectsInactiveCustomer(t *testing.T) {
+func TestOpenAccountRejectsUnknownCustomer(t *testing.T) {
+	pool := testPool(t)
+
+	_, err := newService(pool).OpenAccount(context.Background(), 1<<62, "TJS")
+	if !errors.Is(err, model.ErrCustomerNotFound) {
+		t.Fatalf("OpenAccount() error = %v, want ErrCustomerNotFound", err)
+	}
+}
+
+func TestOpenAccountRejectsInactiveCustomer(t *testing.T) {
 	pool := testPool(t)
 	customerID := createCustomer(t, pool, "blocked")
-	accountNumber := "TEST-" + randomID(t)
 
-	repo := repository.NewAccountRepository(pool)
-	_, err := repo.Create(context.Background(), model.Account{
-		CustomerID:    customerID,
-		AccountNumber: accountNumber,
-		CurrencyCode:  "TJS",
-	})
-	if err == nil {
-		t.Fatal("Create() error = nil, want inactive customer error")
+	_, err := newService(pool).OpenAccount(context.Background(), customerID, "TJS")
+	if !errors.Is(err, model.ErrCustomerInactive) {
+		t.Fatalf("OpenAccount() error = %v, want ErrCustomerInactive", err)
 	}
 
-	assertAccountNotCreated(t, pool, accountNumber)
+	assertNoAccounts(t, pool, customerID)
 }
 
-func TestAccountCreateRejectsInactiveCurrency(t *testing.T) {
+func TestOpenAccountRejectsInactiveCurrency(t *testing.T) {
 	pool := testPool(t)
 	customerID := createCustomer(t, pool, "active")
-	accountNumber := "TEST-" + randomID(t)
 
 	tag, err := pool.Exec(context.Background(),
 		`UPDATE currencies SET is_active = false WHERE code = 'TJS'`)
@@ -106,23 +108,27 @@ func TestAccountCreateRejectsInactiveCurrency(t *testing.T) {
 		}
 	})
 
-	repo := repository.NewAccountRepository(pool)
-	_, err = repo.Create(context.Background(), model.Account{
-		CustomerID:    customerID,
-		AccountNumber: accountNumber,
-		CurrencyCode:  "TJS",
-	})
-	if err == nil {
-		t.Fatal("Create() error = nil, want inactive currency error")
+	_, err = newService(pool).OpenAccount(context.Background(), customerID, "TJS")
+	if !errors.Is(err, model.ErrCurrencyInactive) {
+		t.Fatalf("OpenAccount() error = %v, want ErrCurrencyInactive", err)
 	}
 
-	assertAccountNotCreated(t, pool, accountNumber)
+	assertNoAccounts(t, pool, customerID)
 }
 
-func TestAccountCreateRollsBackWhenLedgerInsertFails(t *testing.T) {
+func TestOpenAccountRejectsUnknownCurrency(t *testing.T) {
 	pool := testPool(t)
 	customerID := createCustomer(t, pool, "active")
-	accountNumber := "TEST-" + randomID(t)
+
+	_, err := newService(pool).OpenAccount(context.Background(), customerID, "XXX")
+	if !errors.Is(err, model.ErrCurrencyNotFound) {
+		t.Fatalf("OpenAccount() error = %v, want ErrCurrencyNotFound", err)
+	}
+}
+
+func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
+	pool := testPool(t)
+	customerID := createCustomer(t, pool, "active")
 
 	_, err := pool.Exec(context.Background(), `
 		CREATE OR REPLACE FUNCTION bankcore_test_reject_ledger_insert()
@@ -130,7 +136,7 @@ func TestAccountCreateRollsBackWhenLedgerInsertFails(t *testing.T) {
 		LANGUAGE plpgsql
 		AS $$
 		BEGIN
-			RAISE EXCEPTION 'intentional failure for repository test';
+			RAISE EXCEPTION 'intentional failure for service test';
 		END;
 		$$
 	`)
@@ -156,17 +162,12 @@ func TestAccountCreateRollsBackWhenLedgerInsertFails(t *testing.T) {
 		}
 	})
 
-	repo := repository.NewAccountRepository(pool)
-	_, err = repo.Create(context.Background(), model.Account{
-		CustomerID:    customerID,
-		AccountNumber: accountNumber,
-		CurrencyCode:  "TJS",
-	})
+	_, err = newService(pool).OpenAccount(context.Background(), customerID, "TJS")
 	if err == nil {
-		t.Fatal("Create() error = nil, want ledger insert error")
+		t.Fatal("OpenAccount() error = nil, want ledger insert error")
 	}
 
-	assertAccountNotCreated(t, pool, accountNumber)
+	assertNoAccounts(t, pool, customerID)
 }
 
 func testPool(t *testing.T) *pgxpool.Pool {
@@ -246,13 +247,12 @@ func createCustomer(t *testing.T, pool *pgxpool.Pool, status string) int64 {
 	return customerID
 }
 
-func assertAccountNotCreated(t *testing.T, pool *pgxpool.Pool, accountNumber string) {
+func assertNoAccounts(t *testing.T, pool *pgxpool.Pool, customerID int64) {
 	t.Helper()
 
 	var count int
 	err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM accounts WHERE account_number = $1`,
-		accountNumber,
+		`SELECT count(*) FROM accounts WHERE customer_id = $1`, customerID,
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count accounts: %v", err)
@@ -260,14 +260,4 @@ func assertAccountNotCreated(t *testing.T, pool *pgxpool.Pool, accountNumber str
 	if count != 0 {
 		t.Errorf("account count = %d, want 0", count)
 	}
-}
-
-func randomID(t *testing.T) string {
-	t.Helper()
-
-	var bytes [8]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		t.Fatalf("generate test identifier: %v", err)
-	}
-	return hex.EncodeToString(bytes[:])
 }

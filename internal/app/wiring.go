@@ -1,49 +1,93 @@
 package app
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/http"
+
+	accounthttp "github.com/rakhshon-mirzoev/bank-core/internal/accounts/http"
 	accountrepository "github.com/rakhshon-mirzoev/bank-core/internal/accounts/repository"
 	accountservice "github.com/rakhshon-mirzoev/bank-core/internal/accounts/service"
-	"github.com/rakhshon-mirzoev/bank-core/internal/customers/http"
+	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
+	authhttp "github.com/rakhshon-mirzoev/bank-core/internal/auth/http"
+	authrepository "github.com/rakhshon-mirzoev/bank-core/internal/auth/repository"
+	authservice "github.com/rakhshon-mirzoev/bank-core/internal/auth/service"
+	"github.com/rakhshon-mirzoev/bank-core/internal/config"
+	customershttp "github.com/rakhshon-mirzoev/bank-core/internal/customers/http"
 	customerrepository "github.com/rakhshon-mirzoev/bank-core/internal/customers/repository"
 	customerservice "github.com/rakhshon-mirzoev/bank-core/internal/customers/service"
+	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	usershttp "github.com/rakhshon-mirzoev/bank-core/internal/users/http"
+	userrepository "github.com/rakhshon-mirzoev/bank-core/internal/users/repository"
+	userservice "github.com/rakhshon-mirzoev/bank-core/internal/users/service"
 )
 
 type repositories struct {
 	accounts  *accountrepository.AccountRepository
 	customers *customerrepository.CustomersRepository
+	users     *userrepository.UserRepository
+	refresh   *authrepository.RefreshTokenRepository
+	tx        *postgres.TxManager
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
 	return repositories{
 		accounts:  accountrepository.NewAccountRepository(pool),
 		customers: customerrepository.NewCustomersRepository(pool),
+		users:     userrepository.NewUserRepository(pool),
+		refresh:   authrepository.NewRefreshTokenRepository(pool),
+		tx:        postgres.NewTxManager(pool),
 	}
 }
 
 type services struct {
 	accounts  *accountservice.AccountService
 	customers *customerservice.CustomerService
+	users     *userservice.UserService
+	sessions  *authservice.SessionService
+	tokens    *auth.TokenManager
 }
 
-func newServices(repositories repositories) services {
-	return services{
-		accounts:  accountservice.NewAccountService(repositories.accounts),
-		customers: customerservice.NewCustomerService(repositories.customers),
+func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.Logger) (services, error) {
+	tokens, err := auth.NewTokenManager(auth.TokenConfig{
+		Secret:   cfg.JWTSecret,
+		Issuer:   cfg.Issuer,
+		Audience: cfg.Audience,
+		TTL:      cfg.AccessTTL,
+	})
+	if err != nil {
+		return services{}, fmt.Errorf("token manager: %w", err)
 	}
+
+	sessions, err := authservice.NewSessionService(
+		repositories.users, repositories.refresh, repositories.tx, tokens, cfg.RefreshTTL, logger,
+	)
+	if err != nil {
+		return services{}, fmt.Errorf("session service: %w", err)
+	}
+
+	return services{
+		accounts:  accountservice.NewAccountService(repositories.accounts, repositories.tx),
+		customers: customerservice.NewCustomerService(repositories.customers),
+		users:     userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
+		sessions:  sessions,
+		tokens:    tokens,
+	}, nil
 }
 
 type handlers struct {
 	accounts  *accounthttp.AccountHandler
 	customers *customershttp.CustomersHandler
+	users     *usershttp.UsersHandler
+	sessions  *authhttp.SessionHandler
 }
 
 func newHandlers(services services, logger *slog.Logger) handlers {
 	return handlers{
 		accounts:  accounthttp.NewAccountHandler(services.accounts, logger),
 		customers: customershttp.NewCustomersHandler(services.customers, logger),
+		users:     usershttp.NewUsersHandler(services.users, logger),
+		sessions:  authhttp.NewSessionHandler(services.sessions, logger),
 	}
 }

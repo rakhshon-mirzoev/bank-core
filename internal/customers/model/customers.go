@@ -1,6 +1,14 @@
 package model
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrINNTaken   = errors.New("inn already registered")
+	ErrPhoneTaken = errors.New("phone number already registered")
+)
 
 type Customer struct {
 	ID          int64     `json:"id"`
