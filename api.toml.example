@@ -1,7 +1,27 @@
-db_port="5433"
-db_name="bank_core"
-db_host="localhost"
-port=":8081"
-ssl_mode="disable"
-time_zone="Asia/Dushanbe"
-log_level="info"
+port = ":8081"
+log_level = "info"
+
+[db]
+host = "localhost"
+port = "5433"
+name = "bank_core"
+ssl_mode = "disable"        # локально; на проде verify-full (по умолчанию)
+time_zone = "UTC"
+app_name = "bank-core-api"
+
+max_conns = 10
+min_conns = 2
+max_conn_lifetime = "1h"
+max_conn_idle_time = "15m"
+health_check_period = "30s"
+connect_timeout = "5s"
+
+statement_timeout = "5s"
+lock_timeout = "2s"
+idle_in_tx_session_timeout = "10s"
+
+[auth]
+issuer = "bank-core"
+audience = "bank-core-api"
+access_ttl = "15m"
+refresh_ttl = "720h"         # 30 дней

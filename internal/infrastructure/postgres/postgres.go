@@ -5,33 +5,90 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rakhshon-mirzoev/bank-core/internal/config"
 )
 
-func NewPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
-	u := url.URL{
-		Scheme: "postgres",
-		User:   url.UserPassword(cfg.User, cfg.Password),
-		Host:   net.JoinHostPort(cfg.DBHost, cfg.DBPort),
-		Path:   cfg.DBName,
-	}
+type Config struct {
+	Host     string
+	Port     string
+	Name     string
+	User     string
+	Password string
+	SslMode  string
+	TimeZone string
+	AppName  string
 
-	query := u.Query()
-	query.Set("sslmode", cfg.SSLMode)
-	query.Set("timezone", cfg.TimeZone)
-	u.RawQuery = query.Encode()
+	MaxConns          int32
+	MinConns          int32
+	MaxConnLifeTime   time.Duration
+	MaxConnIdleTime   time.Duration
+	HealthCheckPeriod time.Duration
+	ConnectTimeout    time.Duration
 
-	pool, err := pgxpool.New(ctx, u.String())
+	StatementTimeout       time.Duration
+	LockTimeout            time.Duration
+	IdleInTxSessionTimeout time.Duration
+}
+
+func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
+	poolCfg, err := pgxpool.ParseConfig(cfg.dsn())
 	if err != nil {
-		return nil, fmt.Errorf("create PostgreSQL pool: %w", err)
+		return nil, fmt.Errorf("parse pool cfg: %w", err)
 	}
 
-	if err := pool.Ping(ctx); err != nil {
+	poolCfg.MaxConns = cfg.MaxConns
+	poolCfg.MinConns = cfg.MinConns
+	poolCfg.MaxConnLifetime = cfg.MaxConnLifeTime
+	poolCfg.MaxConnLifetimeJitter = cfg.MaxConnLifeTime / 10
+	poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
+	poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
+	poolCfg.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+
+	params := poolCfg.ConnConfig.RuntimeParams
+	params["timezone"] = cfg.TimeZone
+	params["application_name"] = cfg.AppName
+	setDuration(params, "statement_timeout", cfg.StatementTimeout)
+	setDuration(params, "lock_timeout", cfg.LockTimeout)
+	setDuration(params, "idle_in_transaction_session_timeout", cfg.IdleInTxSessionTimeout)
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, fmt.Errorf("create pool: %w", err)
+	}
+
+	poolCtx, cancel := context.WithTimeout(ctx, cfg.ConnectTimeout)
+	defer cancel()
+
+	if err := pool.Ping(poolCtx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("ping PostgreSQL: %w", err)
+		return nil, fmt.Errorf("ping %s: %w", cfg.redactedDSN(), err)
 	}
 
 	return pool, nil
+}
+
+func (c Config) redactedDSN() string { return c.url().Redacted() }
+
+func (c Config) dsn() string { return c.url().String() }
+
+func (c Config) url() *url.URL {
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(c.Host, c.Port),
+		User:   url.UserPassword(c.User, c.Password),
+		Path:   c.Name,
+	}
+	q := u.Query()
+	q.Set("sslmode", c.SslMode)
+	u.RawQuery = q.Encode()
+	return u
+}
+
+func setDuration(params map[string]string, key string, d time.Duration) {
+	if d > 0 {
+		params[key] = strconv.FormatInt(d.Microseconds(), 10)
+	}
 }
