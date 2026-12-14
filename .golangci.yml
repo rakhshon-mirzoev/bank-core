@@ -1,0 +1,35 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose            # незакрытый resp.Body у HTTP-клиента
+    - errorlint            # err == X вместо errors.Is / errors.As
+    - gosec                # SQL через Sprintf, слабый rand, права файлов
+    - sqlclosecheck        # незакрытые rows/stmt (поддерживает pgx)
+    - contextcheck         # потерянный context в цепочке вызовов
+    - nilerr               # return nil, хотя err != nil
+    - unconvert            # лишние приведения типов
+    - unparam              # параметры, которые всегда одинаковые
+    - misspell
+  settings:
+    errcheck:
+      check-type-assertions: true   # v := x.(T) без ok тоже ловить
+  exclusions:
+    presets:
+      - std-error-handling          # не ругаться на непроверенный defer rows.Close() и т.п.
+    rules:
+      - path: _test\.go
+        linters: [gosec, unparam]   # в тестах это шум
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/rakhshon-mirzoev/bank-core   # свои импорты — отдельной группой
