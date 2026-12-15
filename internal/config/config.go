@@ -24,7 +24,6 @@ type AuthConfig struct {
 	AccessTTL  time.Duration `toml:"access_ttl"`
 	RefreshTTL time.Duration `toml:"refresh_ttl"`
 
-	// Секрет подписи JWT — только из окружения (JWT_SECRET).
 	JWTSecret []byte `toml:"-"`
 }
 

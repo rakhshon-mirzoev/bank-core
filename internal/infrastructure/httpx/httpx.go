@@ -1,4 +1,3 @@
-// Package httpx — общие HTTP-помощники: строгий разбор JSON и единый формат ответов.
 package httpx
 
 import (
@@ -15,7 +14,6 @@ type ErrorResponse struct {
 	Error string `json:"error"`
 }
 
-// DecodeJSON читает ровно один JSON-объект, запрещает неизвестные поля и тела больше 1 МБ.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	dec := json.NewDecoder(r.Body)

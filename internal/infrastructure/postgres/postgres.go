@@ -41,8 +41,6 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("parse pool cfg: %w", err)
 	}
 
-	// Нулевое значение = оставить значение pgx по умолчанию.
-	// Важно: HealthCheckPeriod = 0 роняет pgx в panic (time.NewTicker с нулевым интервалом).
 	if cfg.MaxConns > 0 {
 		poolCfg.MaxConns = cfg.MaxConns
 	}

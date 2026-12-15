@@ -58,7 +58,6 @@ func (r createCustomerRequest) validate() error {
 	return nil
 }
 
-// CreateCustomer — back-office: операционист заводит клиента. Доступ только admin (см. маршруты).
 func (h *CustomersHandler) CreateCustomer(w http.ResponseWriter, r *http.Request) {
 	var req createCustomerRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {

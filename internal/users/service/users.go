@@ -73,7 +73,6 @@ func (s *UserService) Register(ctx context.Context, in RegisterInput) (model.Use
 	return user, nil
 }
 
-// CreateAdmin — только для CLI bankctl. Через HTTP админа создать нельзя.
 func (s *UserService) CreateAdmin(ctx context.Context, email, password string) (model.User, error) {
 	if err := model.ValidateEmail(email); err != nil {
 		return model.User{}, err

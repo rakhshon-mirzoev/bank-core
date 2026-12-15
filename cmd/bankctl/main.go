@@ -1,8 +1,3 @@
-// bankctl — служебные команды, которых нет и не должно быть в HTTP API.
-//
-//	go run ./cmd/bankctl create-admin -email admin@bank.tj
-//
-// Пароль читается из терминала без эха (или строкой из stdin, если это не терминал).
 package main
 
 import (

@@ -181,7 +181,6 @@ func TestRefreshRotation(t *testing.T) {
 		t.Fatalf("active tokens = %d, want 1 (old one revoked)", refresh.active())
 	}
 
-	// Повтор старого токена = кража: отзывается вся семья, включая свежий.
 	if _, err := s.Refresh(ctx, first.RefreshToken); !errors.Is(err, model.ErrInvalidRefreshToken) {
 		t.Fatalf("reuse error = %v, want ErrInvalidRefreshToken", err)
 	}

@@ -146,7 +146,7 @@ func TestOpenAccountRejectsUnknownCurrency(t *testing.T) {
 }
 
 func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
-	pool := pgtest.NewPool(t, env.AppDSN) // сервис — как в проде
+	pool := pgtest.NewPool(t, env.AppDSN)
 	admin := pgtest.NewPool(t, env.MigratorDSN)
 	customerID := createCustomer(t, pool, "active")
 
