@@ -5,10 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
-	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,14 +17,34 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/repository"
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/service"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	"github.com/rakhshon-mirzoev/bank-core/internal/testutil/pgtest"
 )
+
+var env *pgtest.Env
 
 func newService(pool *pgxpool.Pool) *service.AccountService {
 	return service.NewAccountService(repository.NewAccountRepository(pool), postgres.NewTxManager(pool))
 }
 
+func TestMain(m *testing.M) {
+	startCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	var err error
+	env, err = pgtest.Start(startCtx)
+	cancel()
+	if err != nil {
+		log.Fatalf("start test postgres: %v", err)
+	}
+
+	code := m.Run()
+
+	if err := env.Close(context.Background()); err != nil {
+		log.Printf("stop test postgres: %v", err)
+	}
+	os.Exit(code)
+}
+
 func TestOpenAccount(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN)
 	customerID := createCustomer(t, pool, "active")
 
 	created, err := newService(pool).OpenAccount(context.Background(), customerID, "TJS")
@@ -69,7 +88,7 @@ func TestOpenAccount(t *testing.T) {
 }
 
 func TestOpenAccountRejectsUnknownCustomer(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN)
 
 	_, err := newService(pool).OpenAccount(context.Background(), 1<<62, "TJS")
 	if !errors.Is(err, model.ErrCustomerNotFound) {
@@ -78,7 +97,7 @@ func TestOpenAccountRejectsUnknownCustomer(t *testing.T) {
 }
 
 func TestOpenAccountRejectsInactiveCustomer(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN)
 	customerID := createCustomer(t, pool, "blocked")
 
 	_, err := newService(pool).OpenAccount(context.Background(), customerID, "TJS")
@@ -90,7 +109,7 @@ func TestOpenAccountRejectsInactiveCustomer(t *testing.T) {
 }
 
 func TestOpenAccountRejectsInactiveCurrency(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN)
 	customerID := createCustomer(t, pool, "active")
 
 	tag, err := pool.Exec(context.Background(),
@@ -117,7 +136,7 @@ func TestOpenAccountRejectsInactiveCurrency(t *testing.T) {
 }
 
 func TestOpenAccountRejectsUnknownCurrency(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN)
 	customerID := createCustomer(t, pool, "active")
 
 	_, err := newService(pool).OpenAccount(context.Background(), customerID, "XXX")
@@ -127,10 +146,11 @@ func TestOpenAccountRejectsUnknownCurrency(t *testing.T) {
 }
 
 func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
-	pool := testPool(t)
+	pool := pgtest.NewPool(t, env.AppDSN) // сервис — как в проде
+	admin := pgtest.NewPool(t, env.MigratorDSN)
 	customerID := createCustomer(t, pool, "active")
 
-	_, err := pool.Exec(context.Background(), `
+	_, err := admin.Exec(context.Background(), `
 		CREATE OR REPLACE FUNCTION bankcore_test_reject_ledger_insert()
 		RETURNS trigger
 		LANGUAGE plpgsql
@@ -143,7 +163,7 @@ func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create test trigger function: %v", err)
 	}
-	_, err = pool.Exec(context.Background(), `
+	_, err = admin.Exec(context.Background(), `
 		CREATE TRIGGER bankcore_test_reject_ledger_insert
 		BEFORE INSERT ON ledger_accounts
 		FOR EACH ROW EXECUTE FUNCTION bankcore_test_reject_ledger_insert()
@@ -152,11 +172,11 @@ func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
 		t.Fatalf("create test trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(),
+		if _, err := admin.Exec(context.Background(),
 			`DROP TRIGGER IF EXISTS bankcore_test_reject_ledger_insert ON ledger_accounts`); err != nil {
 			t.Errorf("remove test trigger: %v", err)
 		}
-		if _, err := pool.Exec(context.Background(),
+		if _, err := admin.Exec(context.Background(),
 			`DROP FUNCTION IF EXISTS bankcore_test_reject_ledger_insert()`); err != nil {
 			t.Errorf("remove test trigger function: %v", err)
 		}
@@ -168,38 +188,6 @@ func TestOpenAccountRollsBackWhenLedgerInsertFails(t *testing.T) {
 	}
 
 	assertNoAccounts(t, pool, customerID)
-}
-
-func testPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-
-	databaseURL := os.Getenv("BANKCORE_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set BANKCORE_TEST_DATABASE_URL to a migrated, disposable database ending in _test")
-	}
-
-	parsedURL, err := url.Parse(databaseURL)
-	if err != nil {
-		t.Fatalf("parse BANKCORE_TEST_DATABASE_URL: %v", err)
-	}
-	databaseName := strings.TrimPrefix(parsedURL.Path, "/")
-	if !strings.HasSuffix(databaseName, "_test") {
-		t.Fatalf("refusing to run integration tests against database %q; database name must end in _test", databaseName)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatalf("create test database pool: %v", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Fatalf("ping test database: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
 }
 
 func createCustomer(t *testing.T, pool *pgxpool.Pool, status string) int64 {
