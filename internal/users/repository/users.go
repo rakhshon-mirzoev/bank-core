@@ -45,7 +45,6 @@ const selectUser = `
 	SELECT id, email, password_hash, role, status, customer_id, created_at, updated_at
 	FROM users`
 
-// GetByEmail ищет без учёта регистра — по тому же выражению, что и уникальный индекс users_email_lower_unique.
 func (r *UserRepository) GetByEmail(ctx context.Context, email string) (model.User, error) {
 	return r.getOne(ctx, selectUser+` WHERE lower(email) = lower($1)`, email)
 }

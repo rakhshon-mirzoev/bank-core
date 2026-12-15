@@ -39,7 +39,6 @@ type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// tokenResponse — формат OAuth 2.0 (RFC 6749 §5.1): его понимают клиенты и библиотеки.
 type tokenResponse struct {
 	AccessToken      string    `json:"access_token"`
 	TokenType        string    `json:"token_type"`
@@ -113,7 +112,6 @@ func (h *SessionHandler) writeSessionError(w http.ResponseWriter, r *http.Reques
 }
 
 func writeTokens(w http.ResponseWriter, t model.Tokens) {
-	// Ответ с токенами не должен оседать в кэшах прокси и браузера.
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, tokenResponse{
 		AccessToken:      t.AccessToken,

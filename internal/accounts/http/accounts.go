@@ -29,12 +29,10 @@ func NewAccountHandler(service AccountService, logger *slog.Logger) *AccountHand
 	return &AccountHandler{service: service, logger: logger}
 }
 
-// В теле нет customer_id: кому открывать счёт, определяет токен (/me) или путь (/admin).
 type openAccountRequest struct {
 	CurrencyCode string `json:"currency_code"`
 }
 
-// OpenMyAccount — POST /api/v1/me/accounts: клиент открывает счёт себе.
 func (h *AccountHandler) OpenMyAccount(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := currentCustomerID(r)
 	if !ok {
@@ -44,7 +42,6 @@ func (h *AccountHandler) OpenMyAccount(w http.ResponseWriter, r *http.Request) {
 	h.open(w, r, customerID)
 }
 
-// OpenForCustomer — POST /api/v1/admin/customers/{id}/accounts: операционист открывает счёт клиенту.
 func (h *AccountHandler) OpenForCustomer(w http.ResponseWriter, r *http.Request) {
 	customerID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || customerID <= 0 {
@@ -54,7 +51,6 @@ func (h *AccountHandler) OpenForCustomer(w http.ResponseWriter, r *http.Request)
 	h.open(w, r, customerID)
 }
 
-// ListMyAccounts — GET /api/v1/me/accounts.
 func (h *AccountHandler) ListMyAccounts(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := currentCustomerID(r)
 	if !ok {
@@ -101,7 +97,6 @@ func (h *AccountHandler) open(w http.ResponseWriter, r *http.Request, customerID
 	httpx.WriteJSON(w, http.StatusCreated, account)
 }
 
-// currentCustomerID берёт customer_id только из проверенного токена.
 func currentCustomerID(r *http.Request) (int64, bool) {
 	p, ok := auth.PrincipalFrom(r.Context())
 	if !ok || p.CustomerID == nil {
