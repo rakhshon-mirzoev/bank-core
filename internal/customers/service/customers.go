@@ -6,15 +6,15 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/customers/model"
 )
 
-type Repository interface {
+type CustomerRepository interface {
 	Create(context.Context, model.Customer) (model.Customer, error)
 }
 
 type CustomerService struct {
-	r Repository
+	r CustomerRepository
 }
 
-func NewCustomerService(r Repository) *CustomerService {
+func NewCustomerService(r CustomerRepository) *CustomerService {
 	return &CustomerService{r: r}
 }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/accounts/model"
 )
 
-type Repository interface {
+type AccountRepository interface {
 	LockCustomerStatus(ctx context.Context, customerID int64) (string, error)
 	LockCurrencyActive(ctx context.Context, code string) (bool, error)
 	Create(ctx context.Context, acc model.Account) (model.Account, error)
@@ -21,11 +21,11 @@ type TxManager interface {
 }
 
 type AccountService struct {
-	r  Repository
+	r  AccountRepository
 	tx TxManager
 }
 
-func NewAccountService(repo Repository, tx TxManager) *AccountService {
+func NewAccountService(repo AccountRepository, tx TxManager) *AccountService {
 	return &AccountService{r: repo, tx: tx}
 }
 
