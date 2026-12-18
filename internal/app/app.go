@@ -12,6 +12,7 @@ import (
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
+	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
 	usermodel "github.com/rakhshon-mirzoev/bank-core/internal/users/model"
 )
@@ -41,7 +42,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	server := &http.Server{
 		Addr:              cfg.Port,
-		Handler:           routes(handlers, services.tokens),
+		Handler:           routes(handlers, services.tokens, pool, logger),
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -54,7 +56,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}, nil
 }
 
-func routes(h handlers, tokens auth.TokenParser) http.Handler {
+func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger) http.Handler {
 	authn := auth.Authenticate(tokens)
 	customer := func(next http.HandlerFunc) http.Handler {
 		return authn(auth.RequireRole(usermodel.RoleCustomer)(next))
@@ -64,6 +66,9 @@ func routes(h handlers, tokens auth.TokenParser) http.Handler {
 	}
 
 	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", healthz)
+	mux.HandleFunc("GET /readyz", readyz(db, logger))
 
 	mux.HandleFunc("POST /api/v1/auth/register", h.users.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", h.sessions.Login)
@@ -76,7 +81,12 @@ func routes(h handlers, tokens auth.TokenParser) http.Handler {
 	mux.Handle("POST /api/v1/admin/customers", admin(h.customers.CreateCustomer))
 	mux.Handle("POST /api/v1/admin/customers/{id}/accounts", admin(h.accounts.OpenForCustomer))
 
-	return mux
+	// Порядок важен: RequestID → AccessLog → Recover → mux.
+	return httpx.Chain(mux,
+		httpx.RequestID,
+		httpx.AccessLog(logger),
+		httpx.Recover(logger),
+	)
 }
 
 func (a *App) Run(ctx context.Context) error {
