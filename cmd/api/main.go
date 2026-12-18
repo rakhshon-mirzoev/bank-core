@@ -9,6 +9,7 @@ import (
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/app"
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
+	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/logging"
 )
 
 var configPath = "./api.toml"
@@ -22,9 +23,9 @@ func main() {
 
 func run() error {
 	var level slog.LevelVar
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+	logger := slog.New(logging.NewContextHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: &level,
-	}))
+	})))
 	slog.SetDefault(logger)
 
 	cfg, err := config.LoadConfig(configPath)
