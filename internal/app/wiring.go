@@ -18,26 +18,35 @@ import (
 	customerrepository "github.com/rakhshon-mirzoev/bank-core/internal/customers/repository"
 	customerservice "github.com/rakhshon-mirzoev/bank-core/internal/customers/service"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	ledgerrepository "github.com/rakhshon-mirzoev/bank-core/internal/ledger/repository"
+	ledgerservice "github.com/rakhshon-mirzoev/bank-core/internal/ledger/service"
+	operationhttp "github.com/rakhshon-mirzoev/bank-core/internal/operations/http"
+	operationrepository "github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
+	operationservice "github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
 	usershttp "github.com/rakhshon-mirzoev/bank-core/internal/users/http"
 	userrepository "github.com/rakhshon-mirzoev/bank-core/internal/users/repository"
 	userservice "github.com/rakhshon-mirzoev/bank-core/internal/users/service"
 )
 
 type repositories struct {
-	accounts  *accountrepository.AccountRepository
-	customers *customerrepository.CustomersRepository
-	users     *userrepository.UserRepository
-	refresh   *authrepository.RefreshTokenRepository
-	tx        *postgres.TxManager
+	accounts   *accountrepository.AccountRepository
+	customers  *customerrepository.CustomersRepository
+	users      *userrepository.UserRepository
+	refresh    *authrepository.RefreshTokenRepository
+	ledger     *ledgerrepository.LedgerRepository
+	operations *operationrepository.OperationRepository
+	tx         *postgres.TxManager
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
 	return repositories{
-		accounts:  accountrepository.NewAccountRepository(pool),
-		customers: customerrepository.NewCustomersRepository(pool),
-		users:     userrepository.NewUserRepository(pool),
-		refresh:   authrepository.NewRefreshTokenRepository(pool),
-		tx:        postgres.NewTxManager(pool),
+		accounts:   accountrepository.NewAccountRepository(pool),
+		customers:  customerrepository.NewCustomersRepository(pool),
+		users:      userrepository.NewUserRepository(pool),
+		refresh:    authrepository.NewRefreshTokenRepository(pool),
+		ledger:     ledgerrepository.NewLedgerRepository(pool),
+		operations: operationrepository.NewOperationRepository(pool),
+		tx:         postgres.NewTxManager(pool),
 	}
 }
 
@@ -45,6 +54,7 @@ type services struct {
 	accounts  *accountservice.AccountService
 	customers *customerservice.CustomerService
 	users     *userservice.UserService
+	deposits  *operationservice.DepositService
 	sessions  *authservice.SessionService
 	tokens    *auth.TokenManager
 }
@@ -67,10 +77,13 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 		return services{}, fmt.Errorf("session service: %w", err)
 	}
 
+	ledger := ledgerservice.NewLedgerService(repositories.ledger, repositories.tx)
+
 	return services{
 		accounts:  accountservice.NewAccountService(repositories.accounts, repositories.tx),
 		customers: customerservice.NewCustomerService(repositories.customers),
 		users:     userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
+		deposits:  operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
 		sessions:  sessions,
 		tokens:    tokens,
 	}, nil
@@ -80,6 +93,7 @@ type handlers struct {
 	accounts  *accounthttp.AccountHandler
 	customers *customershttp.CustomersHandler
 	users     *usershttp.UsersHandler
+	deposits  *operationhttp.DepositHandler
 	sessions  *authhttp.SessionHandler
 }
 
@@ -88,6 +102,7 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		accounts:  accounthttp.NewAccountHandler(services.accounts, logger),
 		customers: customershttp.NewCustomersHandler(services.customers, logger),
 		users:     usershttp.NewUsersHandler(services.users, logger),
+		deposits:  operationhttp.NewDepositHandler(services.deposits, logger),
 		sessions:  authhttp.NewSessionHandler(services.sessions, logger),
 	}
 }
