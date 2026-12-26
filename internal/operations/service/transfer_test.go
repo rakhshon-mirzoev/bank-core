@@ -38,7 +38,7 @@ func fundedAccount(t *testing.T, pool *pgxpool.Pool, amount int64) testAccount {
 		t.Fatalf("insert user: %v", err)
 	}
 	if amount > 0 {
-		if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), acc.id, amount); err != nil {
+		if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), depositInput(newAdmin(t, pool), acc.id, amount)); err != nil {
 			t.Fatalf("deposit: %v", err)
 		}
 	}
@@ -194,7 +194,7 @@ func TestTransferFailedAttemptReleasesKey(t *testing.T) {
 		t.Fatalf("Transfer() error = %v, want ErrInsufficientFunds", err)
 	}
 
-	if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), ali.id, 3000); err != nil {
+	if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), depositInput(newAdmin(t, pool), ali.id, 3000)); err != nil {
 		t.Fatalf("deposit: %v", err)
 	}
 	if _, err := svc.Transfer(context.Background(), in); err != nil {

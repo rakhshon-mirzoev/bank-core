@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
@@ -44,8 +43,8 @@ func (h *TransferHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := r.Header.Get("Idempotency-Key")
-	if key == "" || len(key) > maxIdempotencyKeyLen || !utf8.ValidString(key) {
+	key, ok := idempotencyKey(r)
+	if !ok {
 		httpx.WriteError(w, http.StatusBadRequest, "Idempotency-Key header is required, up to 255 bytes")
 		return
 	}
