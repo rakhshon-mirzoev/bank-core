@@ -1,0 +1,110 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	ledgermodel "github.com/rakhshon-mirzoev/bank-core/internal/ledger/model"
+	"github.com/rakhshon-mirzoev/bank-core/internal/operations/model"
+)
+
+type TransferRepository interface {
+	AccountIDByNumber(ctx context.Context, number string) (int64, error)
+	LockAccounts(ctx context.Context, ids ...int64) (map[int64]model.Account, error)
+	CreateTransfer(ctx context.Context, sourceID, destinationID, amountMinor int64) (model.Operation, error)
+}
+
+type TransferService struct {
+	r      TransferRepository
+	ledger Ledger
+	tx     TxManager
+}
+
+func NewTransferService(r TransferRepository, ledger Ledger, tx TxManager) *TransferService {
+	return &TransferService{r: r, ledger: ledger, tx: tx}
+}
+
+type TransferInput struct {
+	CustomerID        int64
+	SourceAccountID   int64
+	DestinationNumber string
+	AmountMinor       int64
+}
+
+func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model.Operation, error) {
+	if in.AmountMinor <= 0 || in.AmountMinor > ledgermodel.MaxAmountMinor {
+		return model.Operation{}, fmt.Errorf("transfer: %w", model.ErrInvalidAmount)
+	}
+
+	var op model.Operation
+	err := s.tx.WithinTx(ctx, func(ctx context.Context) error {
+		destinationID, err := s.r.AccountIDByNumber(ctx, in.DestinationNumber)
+		if err != nil {
+			return err
+		}
+
+		if destinationID == in.SourceAccountID {
+			return model.ErrSameAccount
+		}
+
+		accounts, err := s.r.LockAccounts(ctx, in.SourceAccountID, destinationID)
+		if err != nil {
+			return err
+		}
+
+		source, destination := accounts[in.SourceAccountID], accounts[destinationID]
+		if err := checkTransfer(in.CustomerID, source, destination); err != nil {
+			return err
+		}
+
+		op, err = s.r.CreateTransfer(ctx, source.ID, destination.ID, in.AmountMinor)
+		if err != nil {
+			return err
+		}
+		op.CurrencyCode = source.CurrencyCode
+
+		return s.post(ctx, op.ID, source.ID, destination.ID, in.AmountMinor)
+	})
+	if err != nil {
+		return model.Operation{}, fmt.Errorf("transfer: %w", err)
+	}
+	return op, nil
+}
+
+func checkTransfer(customerID int64, source, destination model.Account) error {
+	switch {
+	case source.ID == 0 || source.CustomerID != customerID:
+		return model.ErrAccountNotFound
+	case destination.ID == 0:
+		return model.ErrRecipientNotFound
+	case source.Status != model.AccountStatusActive:
+		return model.ErrAccountInactive
+	case destination.Status != model.AccountStatusActive:
+		return model.ErrRecipientInactive
+	case source.CurrencyCode != destination.CurrencyCode:
+		return model.ErrCurrencyMismatch
+	}
+	return nil
+}
+
+func (s *TransferService) post(ctx context.Context, operationID, sourceID, destinationID, amountMinor int64) error {
+	from, err := s.ledger.CustomerAccountID(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+
+	to, err := s.ledger.CustomerAccountID(ctx, destinationID)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.ledger.Post(ctx, operationID, []ledgermodel.Entry{
+		{LedgerAccountID: from, Side: ledgermodel.SideDebit, AmountMinor: amountMinor},
+		{LedgerAccountID: to, Side: ledgermodel.SideCredit, AmountMinor: amountMinor},
+	})
+	if errors.Is(err, ledgermodel.ErrInsufficientFunds) {
+		return model.ErrInsufficientFunds
+	}
+	return err
+}
