@@ -55,6 +55,7 @@ type services struct {
 	customers *customerservice.CustomerService
 	users     *userservice.UserService
 	deposits  *operationservice.DepositService
+	transfers *operationservice.TransferService
 	sessions  *authservice.SessionService
 	tokens    *auth.TokenManager
 }
@@ -84,6 +85,7 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 		customers: customerservice.NewCustomerService(repositories.customers),
 		users:     userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
 		deposits:  operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
+		transfers: operationservice.NewTransferService(repositories.operations, ledger, repositories.tx),
 		sessions:  sessions,
 		tokens:    tokens,
 	}, nil
@@ -94,6 +96,7 @@ type handlers struct {
 	customers *customershttp.CustomersHandler
 	users     *usershttp.UsersHandler
 	deposits  *operationhttp.DepositHandler
+	transfers *operationhttp.TransferHandler
 	sessions  *authhttp.SessionHandler
 }
 
@@ -103,6 +106,7 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		customers: customershttp.NewCustomersHandler(services.customers, logger),
 		users:     usershttp.NewUsersHandler(services.users, logger),
 		deposits:  operationhttp.NewDepositHandler(services.deposits, logger),
+		transfers: operationhttp.NewTransferHandler(services.transfers, logger),
 		sessions:  authhttp.NewSessionHandler(services.sessions, logger),
 	}
 }

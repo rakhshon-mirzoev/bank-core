@@ -77,6 +77,7 @@ func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger)
 
 	mux.Handle("GET /api/v1/me/accounts", customer(h.accounts.ListMyAccounts))
 	mux.Handle("POST /api/v1/me/accounts", customer(h.accounts.OpenMyAccount))
+	mux.Handle("POST /api/v1/me/transfers", customer(h.transfers.Create))
 
 	mux.Handle("POST /api/v1/admin/customers", admin(h.customers.CreateCustomer))
 	mux.Handle("POST /api/v1/admin/customers/{id}/accounts", admin(h.accounts.OpenForCustomer))

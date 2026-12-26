@@ -77,6 +77,27 @@ func openAccount(t *testing.T, pool *pgxpool.Pool) int64 {
 	return acc.ID
 }
 
+func newAdmin(t *testing.T, pool *pgxpool.Pool) int64 {
+	t.Helper()
+	var id int64
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO users (email, password_hash, role) VALUES ($1, 'x', 'admin') RETURNING id`,
+		rand.Text()+"@test.local",
+	).Scan(&id); err != nil {
+		t.Fatalf("insert admin: %v", err)
+	}
+	return id
+}
+
+func depositInput(adminID, accountID, amount int64) service.DepositInput {
+	return service.DepositInput{
+		UserID:         adminID,
+		IdempotencyKey: rand.Text(),
+		AccountID:      accountID,
+		AmountMinor:    amount,
+	}
+}
+
 func assertState(t *testing.T, pool *pgxpool.Pool, accountID, wantBalance int64, wantOperations int) {
 	t.Helper()
 	var balance, ledgerBalance int64
@@ -104,7 +125,7 @@ func TestDeposit(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
 	accountID := openAccount(t, pool)
 
-	op, err := newService(pool, newLedger(pool)).Deposit(context.Background(), accountID, 10000)
+	op, err := newService(pool, newLedger(pool)).Deposit(context.Background(), depositInput(newAdmin(t, pool), accountID, 10000))
 	if err != nil {
 		t.Fatalf("Deposit() error = %v", err)
 	}
@@ -119,9 +140,10 @@ func TestDepositRejectsInvalidAmount(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
 	accountID := openAccount(t, pool)
 	svc := newService(pool, newLedger(pool))
+	adminID := newAdmin(t, pool)
 
 	for _, amount := range []int64{0, -1, ledgermodel.MaxAmountMinor + 1} {
-		if _, err := svc.Deposit(context.Background(), accountID, amount); !errors.Is(err, model.ErrInvalidAmount) {
+		if _, err := svc.Deposit(context.Background(), depositInput(adminID, accountID, amount)); !errors.Is(err, model.ErrInvalidAmount) {
 			t.Errorf("Deposit(%d) error = %v, want ErrInvalidAmount", amount, err)
 		}
 	}
@@ -131,7 +153,7 @@ func TestDepositRejectsInvalidAmount(t *testing.T) {
 func TestDepositRejectsUnknownAccount(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
 
-	_, err := newService(pool, newLedger(pool)).Deposit(context.Background(), 1<<62, 100)
+	_, err := newService(pool, newLedger(pool)).Deposit(context.Background(), depositInput(newAdmin(t, pool), 1<<62, 100))
 	if !errors.Is(err, model.ErrAccountNotFound) {
 		t.Fatalf("Deposit() error = %v, want ErrAccountNotFound", err)
 	}
@@ -147,7 +169,7 @@ func TestDepositRejectsInactiveAccount(t *testing.T) {
 				`UPDATE accounts SET status = $1 WHERE id = $2`, status, accountID); err != nil {
 				t.Fatalf("set status: %v", err)
 			}
-			_, err := newService(pool, newLedger(pool)).Deposit(context.Background(), accountID, 100)
+			_, err := newService(pool, newLedger(pool)).Deposit(context.Background(), depositInput(newAdmin(t, pool), accountID, 100))
 			if !errors.Is(err, model.ErrAccountInactive) {
 				t.Fatalf("Deposit() error = %v, want ErrAccountInactive", err)
 			}
@@ -172,7 +194,7 @@ func TestDepositRollsBackEverything(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
 	accountID := openAccount(t, pool)
 
-	_, err := newService(pool, failAfterPost{newLedger(pool)}).Deposit(context.Background(), accountID, 100)
+	_, err := newService(pool, failAfterPost{newLedger(pool)}).Deposit(context.Background(), depositInput(newAdmin(t, pool), accountID, 100))
 	if !errors.Is(err, errAfterPost) {
 		t.Fatalf("Deposit() error = %v, want errAfterPost", err)
 	}
@@ -184,15 +206,43 @@ func TestConcurrentDeposits(t *testing.T) {
 	accountID := openAccount(t, pool)
 	svc := newService(pool, newLedger(pool))
 
+	adminID := newAdmin(t, pool)
+
 	const workers, amount = 50, 100
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
-			if _, err := svc.Deposit(context.Background(), accountID, amount); err != nil {
+			if _, err := svc.Deposit(context.Background(), depositInput(adminID, accountID, amount)); err != nil {
 				t.Errorf("Deposit() error = %v", err)
 			}
 		})
 	}
 	wg.Wait()
 	assertState(t, pool, accountID, workers*amount, workers)
+}
+
+func TestDepositRepeatedKey(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	accountID := openAccount(t, pool)
+	svc := newService(pool, newLedger(pool))
+	in := depositInput(newAdmin(t, pool), accountID, 100)
+
+	first, err := svc.Deposit(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Deposit() error = %v", err)
+	}
+	second, err := svc.Deposit(context.Background(), in)
+	if err != nil {
+		t.Fatalf("repeated Deposit() error = %v", err)
+	}
+	if second.ID != first.ID {
+		t.Errorf("repeated operation id = %d, want %d", second.ID, first.ID)
+	}
+	assertState(t, pool, accountID, 100, 1)
+
+	in.AmountMinor = 200
+	if _, err := svc.Deposit(context.Background(), in); !errors.Is(err, model.ErrIdempotencyKeyReused) {
+		t.Fatalf("Deposit() error = %v, want ErrIdempotencyKeyReused", err)
+	}
+	assertState(t, pool, accountID, 100, 1)
 }

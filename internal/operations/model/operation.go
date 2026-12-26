@@ -28,6 +28,7 @@ const (
 type Operation struct {
 	ID                   int64         `json:"id"`
 	Type                 OperationType `json:"type"`
+	SourceAccountID      *int64        `json:"source_account_id,omitempty"`
 	DestinationAccountID int64         `json:"destination_account_id"`
 	AmountMinor          int64         `json:"amount_minor"`
 	CurrencyCode         string        `json:"currency_code"`
@@ -36,7 +37,20 @@ type Operation struct {
 }
 
 var (
-	ErrAccountNotFound = errors.New("operations: account not found")
-	ErrAccountInactive = errors.New("operations: account is not active")
-	ErrInvalidAmount   = errors.New("operations: invalid amount")
+	ErrAccountNotFound      = errors.New("operations: account not found")
+	ErrAccountInactive      = errors.New("operations: account is not active")
+	ErrInvalidAmount        = errors.New("operations: invalid amount")
+	ErrRecipientNotFound    = errors.New("operations: recipient account not found")
+	ErrRecipientInactive    = errors.New("operations: recipient account is not active")
+	ErrSameAccount          = errors.New("operations: source and destination are the same")
+	ErrCurrencyMismatch     = errors.New("operations: accounts have different currencies")
+	ErrInsufficientFunds    = errors.New("operations: insufficient funds")
+	ErrIdempotencyKeyReused = errors.New("operations: idempotency key reused with different parameters")
 )
+
+type Account struct {
+	ID           int64
+	CustomerID   int64
+	Status       string
+	CurrencyCode string
+}
