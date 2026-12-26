@@ -13,6 +13,9 @@ type TransferRepository interface {
 	AccountIDByNumber(ctx context.Context, number string) (int64, error)
 	LockAccounts(ctx context.Context, ids ...int64) (map[int64]model.Account, error)
 	CreateTransfer(ctx context.Context, sourceID, destinationID, amountMinor int64) (model.Operation, error)
+	ClaimKey(ctx context.Context, userID int64, key string) (bool, error)
+	LinkKey(ctx context.Context, userID int64, key string, operationID int64) error
+	OperationByKey(ctx context.Context, userID int64, key string) (model.Operation, error)
 }
 
 type TransferService struct {
@@ -26,6 +29,8 @@ func NewTransferService(r TransferRepository, ledger Ledger, tx TxManager) *Tran
 }
 
 type TransferInput struct {
+	UserID            int64
+	IdempotencyKey    string
 	CustomerID        int64
 	SourceAccountID   int64
 	DestinationNumber string
@@ -48,6 +53,15 @@ func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model
 			return model.ErrSameAccount
 		}
 
+		claimed, err := s.r.ClaimKey(ctx, in.UserID, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			op, err = s.replay(ctx, in, destinationID)
+			return err
+		}
+
 		accounts, err := s.r.LockAccounts(ctx, in.SourceAccountID, destinationID)
 		if err != nil {
 			return err
@@ -63,6 +77,10 @@ func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model
 			return err
 		}
 		op.CurrencyCode = source.CurrencyCode
+
+		if err := s.r.LinkKey(ctx, in.UserID, in.IdempotencyKey, op.ID); err != nil {
+			return err
+		}
 
 		return s.post(ctx, op.ID, source.ID, destination.ID, in.AmountMinor)
 	})
@@ -107,4 +125,19 @@ func (s *TransferService) post(ctx context.Context, operationID, sourceID, desti
 		return model.ErrInsufficientFunds
 	}
 	return err
+}
+
+func (s *TransferService) replay(ctx context.Context, in TransferInput, destinationID int64) (model.Operation, error) {
+	op, err := s.r.OperationByKey(ctx, in.UserID, in.IdempotencyKey)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	same := op.Type == model.TypeInternalTransfer &&
+		op.SourceAccountID != nil && *op.SourceAccountID == in.SourceAccountID &&
+		op.DestinationAccountID == destinationID &&
+		op.AmountMinor == in.AmountMinor
+	if !same {
+		return model.Operation{}, model.ErrIdempotencyKeyReused
+	}
+	return op, nil
 }

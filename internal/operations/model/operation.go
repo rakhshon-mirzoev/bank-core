@@ -37,14 +37,15 @@ type Operation struct {
 }
 
 var (
-	ErrAccountNotFound   = errors.New("operations: account not found")
-	ErrAccountInactive   = errors.New("operations: account is not active")
-	ErrInvalidAmount     = errors.New("operations: invalid amount")
-	ErrRecipientNotFound = errors.New("operations: recipient account not found")
-	ErrRecipientInactive = errors.New("operations: recipient account is not active")
-	ErrSameAccount       = errors.New("operations: source and destination are the same")
-	ErrCurrencyMismatch  = errors.New("operations: accounts have different currencies")
-	ErrInsufficientFunds = errors.New("operations: insufficient funds")
+	ErrAccountNotFound      = errors.New("operations: account not found")
+	ErrAccountInactive      = errors.New("operations: account is not active")
+	ErrInvalidAmount        = errors.New("operations: invalid amount")
+	ErrRecipientNotFound    = errors.New("operations: recipient account not found")
+	ErrRecipientInactive    = errors.New("operations: recipient account is not active")
+	ErrSameAccount          = errors.New("operations: source and destination are the same")
+	ErrCurrencyMismatch     = errors.New("operations: accounts have different currencies")
+	ErrInsufficientFunds    = errors.New("operations: insufficient funds")
+	ErrIdempotencyKeyReused = errors.New("operations: idempotency key reused with different parameters")
 )
 
 type Account struct {

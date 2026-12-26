@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"sync"
 	"testing"
@@ -16,8 +17,8 @@ import (
 )
 
 type testAccount struct {
-	id, customerID int64
-	number         string
+	id, customerID, userID int64
+	number                 string
 }
 
 // открывает счёт и кладёт на него деньги
@@ -28,6 +29,13 @@ func fundedAccount(t *testing.T, pool *pgxpool.Pool, amount int64) testAccount {
 		`SELECT customer_id, account_number FROM accounts WHERE id = $1`, acc.id,
 	).Scan(&acc.customerID, &acc.number); err != nil {
 		t.Fatalf("read account: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), `
+	INSERT INTO users (email, password_hash, role, customer_id)
+	VALUES ($1, 'x', 'customer', $2) RETURNING id`,
+		rand.Text()+"@test.local", acc.customerID,
+	).Scan(&acc.userID); err != nil {
+		t.Fatalf("insert user: %v", err)
 	}
 	if amount > 0 {
 		if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), acc.id, amount); err != nil {
@@ -43,6 +51,8 @@ func transferService(pool *pgxpool.Pool) *service.TransferService {
 
 func transfer(from, to testAccount, amount int64) service.TransferInput {
 	return service.TransferInput{
+		UserID:            from.userID,
+		IdempotencyKey:    rand.Text(),
 		CustomerID:        from.customerID,
 		SourceAccountID:   from.id,
 		DestinationNumber: to.number,
@@ -129,4 +139,66 @@ func TestOppositeTransfersDoNotDeadlock(t *testing.T) {
 	wg.Wait()
 	assertBalance(t, pool, ali, 10000)
 	assertBalance(t, pool, vali, 10000)
+}
+
+func TestTransferRepeatedKey(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 10000), fundedAccount(t, pool, 0)
+	svc := transferService(pool)
+	in := transfer(ali, vali, 3000)
+
+	ids := make([]int64, 20)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Go(func() {
+			op, err := svc.Transfer(context.Background(), in)
+			if err != nil {
+				t.Errorf("Transfer() error = %v", err)
+			}
+			ids[i] = op.ID
+		})
+	}
+	wg.Wait()
+
+	for _, id := range ids {
+		if id == 0 || id != ids[0] {
+			t.Fatalf("operation ids = %v, want the same id", ids)
+		}
+	}
+	assertBalance(t, pool, ali, 7000)
+	assertBalance(t, pool, vali, 3000)
+}
+
+func TestTransferKeyReusedWithDifferentAmount(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 10000), fundedAccount(t, pool, 0)
+	svc := transferService(pool)
+	in := transfer(ali, vali, 3000)
+	if _, err := svc.Transfer(context.Background(), in); err != nil {
+		t.Fatalf("Transfer() error = %v", err)
+	}
+
+	in.AmountMinor = 5000
+	if _, err := svc.Transfer(context.Background(), in); !errors.Is(err, model.ErrIdempotencyKeyReused) {
+		t.Fatalf("Transfer() error = %v, want ErrIdempotencyKeyReused", err)
+	}
+	assertBalance(t, pool, ali, 7000)
+}
+
+func TestTransferFailedAttemptReleasesKey(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 0), fundedAccount(t, pool, 0)
+	svc := transferService(pool)
+	in := transfer(ali, vali, 3000)
+	if _, err := svc.Transfer(context.Background(), in); !errors.Is(err, model.ErrInsufficientFunds) {
+		t.Fatalf("Transfer() error = %v, want ErrInsufficientFunds", err)
+	}
+
+	if _, err := newService(pool, newLedger(pool)).Deposit(context.Background(), ali.id, 3000); err != nil {
+		t.Fatalf("deposit: %v", err)
+	}
+	if _, err := svc.Transfer(context.Background(), in); err != nil {
+		t.Fatalf("Transfer() after deposit error = %v", err)
+	}
+	assertBalance(t, pool, vali, 3000)
 }

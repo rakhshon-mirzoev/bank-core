@@ -5,12 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/model"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
 )
+
+const maxIdempotencyKeyLen = 255
 
 type TransferService interface {
 	Transfer(ctx context.Context, in service.TransferInput) (model.Operation, error)
@@ -41,6 +44,12 @@ func (h *TransferHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" || len(key) > maxIdempotencyKeyLen || !utf8.ValidString(key) {
+		httpx.WriteError(w, http.StatusBadRequest, "Idempotency-Key header is required, up to 255 bytes")
+		return
+	}
+
 	var req transferRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -48,6 +57,8 @@ func (h *TransferHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	op, err := h.service.Transfer(r.Context(), service.TransferInput{
+		UserID:            p.UserID,
+		IdempotencyKey:    key,
 		CustomerID:        *p.CustomerID,
 		SourceAccountID:   req.SourceAccountID,
 		DestinationNumber: req.DestinationAccountNumber,
@@ -78,6 +89,8 @@ func (h *TransferHandler) writeError(w http.ResponseWriter, r *http.Request, err
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "accounts have different currencies")
 	case errors.Is(err, model.ErrInsufficientFunds):
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "insufficient funds")
+	case errors.Is(err, model.ErrIdempotencyKeyReused):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with different parameters")
 	default:
 		h.logger.ErrorContext(r.Context(), "transfer", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "could not transfer")
