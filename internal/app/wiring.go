@@ -109,7 +109,7 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 	return handlers{
 		accounts:  accounthttp.NewAccountHandler(services.accounts, logger),
 		customers: customershttp.NewCustomersHandler(services.customers, logger),
-		users:     usershttp.NewUsersHandler(services.users, logger),
+		users:     usershttp.NewUsersHandler(services.users, ratelimit.New(10, time.Hour), logger),
 		deposits:  operationhttp.NewDepositHandler(services.deposits, logger),
 		transfers: operationhttp.NewTransferHandler(services.transfers, logger),
 		histories: operationhttp.NewHistoryHandler(services.histories, logger),
