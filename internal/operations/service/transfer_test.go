@@ -202,3 +202,22 @@ func TestTransferFailedAttemptReleasesKey(t *testing.T) {
 	}
 	assertBalance(t, pool, vali, 3000)
 }
+
+func TestTransferRejectsBlockedCustomer(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 1000), fundedAccount(t, pool, 1000)
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE customers SET status = 'blocked' WHERE id = $1`, ali.customerID); err != nil {
+		t.Fatalf("block customer: %v", err)
+	}
+	svc := transferService(pool)
+
+	if _, err := svc.Transfer(context.Background(), transfer(ali, vali, 100)); !errors.Is(err, model.ErrCustomerInactive) {
+		t.Errorf("transfer from blocked: error = %v, want ErrCustomerInactive", err)
+	}
+	if _, err := svc.Transfer(context.Background(), transfer(vali, ali, 100)); !errors.Is(err, model.ErrRecipientInactive) {
+		t.Errorf("transfer to blocked: error = %v, want ErrRecipientInactive", err)
+	}
+	assertBalance(t, pool, ali, 1000)
+	assertBalance(t, pool, vali, 1000)
+}

@@ -69,16 +69,18 @@ func (r *OperationRepository) AccountIDByNumber(ctx context.Context, number stri
 
 func (r *OperationRepository) LockAccounts(ctx context.Context, ids ...int64) (map[int64]model.Account, error) {
 	rows, err := postgres.Executor(ctx, r.pool).Query(ctx, `
-		SELECT id, customer_id, status, currency_code
-		FROM accounts
-		WHERE id = ANY($1)
-		ORDER BY id
-		FOR UPDATE
+		SELECT a.id, a.customer_id, a.status, a.currency_code, c.status AS customer_status
+		FROM accounts a
+		JOIN customers c ON c.id = a.customer_id
+		WHERE a.id = ANY($1)
+		ORDER BY a.id
+		FOR UPDATE OF a
+		FOR SHARE OF c
 	`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("lock accounts: %w", err)
 	}
-	accounts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[model.Account])
+	accounts, err := pgx.CollectRows(rows, pgx.RowToStructByName[model.Account])
 	if err != nil {
 		return nil, fmt.Errorf("collect locked accounts: %w", err)
 	}

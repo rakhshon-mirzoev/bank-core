@@ -90,6 +90,8 @@ func (h *TransferHandler) writeError(w http.ResponseWriter, r *http.Request, err
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "insufficient funds")
 	case errors.Is(err, model.ErrIdempotencyKeyReused):
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with different parameters")
+	case errors.Is(err, model.ErrCustomerInactive):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "customer is not active")
 	default:
 		h.logger.ErrorContext(r.Context(), "transfer", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "could not transfer")
