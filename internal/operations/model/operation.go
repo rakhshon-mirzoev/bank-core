@@ -6,6 +6,7 @@ import (
 )
 
 const AccountStatusActive = "active"
+const CustomerStatusActive = "active"
 
 type OperationType string
 
@@ -46,11 +47,13 @@ var (
 	ErrCurrencyMismatch     = errors.New("operations: accounts have different currencies")
 	ErrInsufficientFunds    = errors.New("operations: insufficient funds")
 	ErrIdempotencyKeyReused = errors.New("operations: idempotency key reused with different parameters")
+	ErrCustomerInactive     = errors.New("operations: customer is not active")
 )
 
 type Account struct {
-	ID           int64
-	CustomerID   int64
-	Status       string
-	CurrencyCode string
+	ID             int64
+	CustomerID     int64
+	Status         string
+	CurrencyCode   string
+	CustomerStatus string
 }

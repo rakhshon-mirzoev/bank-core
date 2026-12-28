@@ -55,6 +55,19 @@ func (r *CustomersRepository) Create(ctx context.Context, cus model.Customer) (m
 	return cus, nil
 }
 
+func (r *CustomersRepository) UpdateStatus(ctx context.Context, customerID int64, status string) error {
+	tg, err := postgres.Executor(ctx, r.pool).Exec(ctx, `
+		UPDATE customers SET status = $1, updated_at = now() WHERE id = $2
+	`, status, customerID)
+	if err != nil {
+		return fmt.Errorf("change customer status: %w", err)
+	}
+	if tg.RowsAffected() == 0 {
+		return model.ErrCustomerNotFound
+	}
+	return nil
+}
+
 func mapCreateError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {

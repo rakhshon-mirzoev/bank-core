@@ -14,6 +14,8 @@ type AccountRepository interface {
 	Create(ctx context.Context, acc model.Account) (model.Account, error)
 	CreateLedgerAccount(ctx context.Context, acc model.Account) error
 	ListByCustomer(ctx context.Context, customerID int64) ([]model.Account, error)
+	LockStatus(ctx context.Context, accountID int64) (string, error)
+	UpdateStatus(ctx context.Context, accountID int64, status string) error
 }
 
 type TxManager interface {
@@ -27,6 +29,32 @@ type AccountService struct {
 
 func NewAccountService(repo AccountRepository, tx TxManager) *AccountService {
 	return &AccountService{r: repo, tx: tx}
+}
+
+func (s *AccountService) Block(ctx context.Context, accountID int64) error {
+	return s.changeStatus(ctx, accountID, model.StatusBlocked)
+}
+
+func (s *AccountService) Unblock(ctx context.Context, accountID int64) error {
+	return s.changeStatus(ctx, accountID, model.StatusActive)
+}
+
+func (s *AccountService) changeStatus(ctx context.Context, accountID int64, status string) error {
+	err := s.tx.WithinTx(ctx, func(ctx context.Context) error {
+		currentStatus, err := s.r.LockStatus(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if currentStatus == model.StatusClosed {
+			return model.ErrAccountClosed
+		}
+
+		return s.r.UpdateStatus(ctx, accountID, status)
+	})
+	if err != nil {
+		return fmt.Errorf("change account status to %s: %w", status, err)
+	}
+	return nil
 }
 
 func (s *AccountService) OpenAccount(ctx context.Context, customerID int64, currencyCode string) (model.Account, error) {

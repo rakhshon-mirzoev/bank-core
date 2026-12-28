@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -14,6 +15,8 @@ import (
 
 type Service interface {
 	CreateCustomer(context.Context, model.Customer) (model.Customer, error)
+	Block(context.Context, int64) error
+	Unblock(context.Context, int64) error
 }
 
 type CustomersHandler struct {
@@ -90,4 +93,30 @@ func (h *CustomersHandler) CreateCustomer(w http.ResponseWriter, r *http.Request
 	}
 
 	httpx.WriteJSON(w, http.StatusCreated, cus)
+}
+
+func (h *CustomersHandler) Block(w http.ResponseWriter, r *http.Request) {
+	h.changeStatus(w, r, h.s.Block)
+}
+
+func (h *CustomersHandler) Unblock(w http.ResponseWriter, r *http.Request) {
+	h.changeStatus(w, r, h.s.Unblock)
+}
+
+func (h *CustomersHandler) changeStatus(w http.ResponseWriter, r *http.Request, change func(context.Context, int64) error) {
+	customerID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || customerID <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid customer id")
+		return
+	}
+	err = change(r.Context(), customerID)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, model.ErrCustomerNotFound):
+		httpx.WriteError(w, http.StatusNotFound, "customer not found")
+	default:
+		h.logger.ErrorContext(r.Context(), "change customer status", "error", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
+	}
 }

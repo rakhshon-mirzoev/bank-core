@@ -98,10 +98,12 @@ func checkTransfer(customerID int64, source, destination model.Account) error {
 		return model.ErrRecipientNotFound
 	case source.Status != model.AccountStatusActive:
 		return model.ErrAccountInactive
-	case destination.Status != model.AccountStatusActive:
+	case destination.Status != model.AccountStatusActive || destination.CustomerStatus != model.CustomerStatusActive:
 		return model.ErrRecipientInactive
 	case source.CurrencyCode != destination.CurrencyCode:
 		return model.ErrCurrencyMismatch
+	case source.CustomerStatus != model.CustomerStatusActive:
+		return model.ErrCustomerInactive
 	}
 	return nil
 }

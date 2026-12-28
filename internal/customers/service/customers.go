@@ -8,6 +8,7 @@ import (
 
 type CustomerRepository interface {
 	Create(context.Context, model.Customer) (model.Customer, error)
+	UpdateStatus(ctx context.Context, customerID int64, status string) error
 }
 
 type CustomerService struct {
@@ -20,4 +21,12 @@ func NewCustomerService(r CustomerRepository) *CustomerService {
 
 func (s *CustomerService) CreateCustomer(ctx context.Context, cus model.Customer) (model.Customer, error) {
 	return s.r.Create(ctx, cus)
+}
+
+func (s *CustomerService) Block(ctx context.Context, customerID int64) error {
+	return s.r.UpdateStatus(ctx, customerID, model.StatusBlocked)
+}
+
+func (s *CustomerService) Unblock(ctx context.Context, customerID int64) error {
+	return s.r.UpdateStatus(ctx, customerID, model.StatusActive)
 }

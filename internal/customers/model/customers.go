@@ -6,8 +6,14 @@ import (
 )
 
 var (
-	ErrINNTaken   = errors.New("inn already registered")
-	ErrPhoneTaken = errors.New("phone number already registered")
+	ErrINNTaken         = errors.New("inn already registered")
+	ErrPhoneTaken       = errors.New("phone number already registered")
+	ErrCustomerNotFound = errors.New("customer not found")
+)
+
+const (
+	StatusActive  = "active"
+	StatusBlocked = "blocked"
 )
 
 type Customer struct {
