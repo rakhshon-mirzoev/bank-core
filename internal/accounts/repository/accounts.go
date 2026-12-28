@@ -95,3 +95,27 @@ func (r *AccountRepository) ListByCustomer(ctx context.Context, customerID int64
 	}
 	return accounts, nil
 }
+
+func (r *AccountRepository) LockStatus(ctx context.Context, accountID int64) (string, error) {
+	var status string
+	err := postgres.Executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT status FROM accounts WHERE id = $1 FOR UPDATE
+	`, accountID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", model.ErrAccountNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("lock account status: %w", err)
+	}
+	return status, nil
+}
+
+func (r *AccountRepository) UpdateStatus(ctx context.Context, accountID int64, status string) error {
+	_, err := postgres.Executor(ctx, r.pool).Exec(ctx, `
+		UPDATE accounts SET status = $1 WHERE id = $2
+	`, status, accountID)
+	if err != nil {
+		return fmt.Errorf("update account status: %w", err)
+	}
+	return nil
+}

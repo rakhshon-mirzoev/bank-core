@@ -15,6 +15,8 @@ import (
 type AccountService interface {
 	OpenAccount(ctx context.Context, customerID int64, currencyCode string) (model.Account, error)
 	ListCustomerAccounts(ctx context.Context, customerID int64) ([]model.Account, error)
+	Block(ctx context.Context, accountID int64) error
+	Unblock(ctx context.Context, accountID int64) error
 }
 
 type AccountHandler struct {
@@ -95,6 +97,34 @@ func (h *AccountHandler) open(w http.ResponseWriter, r *http.Request, customerID
 	}
 
 	httpx.WriteJSON(w, http.StatusCreated, account)
+}
+
+func (h *AccountHandler) Block(w http.ResponseWriter, r *http.Request) {
+	h.changeStatus(w, r, h.service.Block)
+}
+
+func (h *AccountHandler) Unblock(w http.ResponseWriter, r *http.Request) {
+	h.changeStatus(w, r, h.service.Unblock)
+}
+
+func (h *AccountHandler) changeStatus(w http.ResponseWriter, r *http.Request, change func(context.Context, int64) error) {
+	accountID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || accountID <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid account id")
+		return
+	}
+	err = change(r.Context(), accountID)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, model.ErrAccountNotFound):
+		httpx.WriteError(w, http.StatusNotFound, "account not found")
+	case errors.Is(err, model.ErrAccountClosed):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "account is closed")
+	default:
+		h.logger.ErrorContext(r.Context(), "change account status", "error", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "could not change account status")
+	}
 }
 
 func currentCustomerID(r *http.Request) (int64, bool) {

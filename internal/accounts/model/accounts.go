@@ -7,10 +7,18 @@ import (
 
 const CustomerStatusActive = "active"
 
+const (
+	StatusActive  = "active"
+	StatusBlocked = "blocked"
+	StatusClosed  = "closed"
+)
+
 var (
 	ErrCustomerNotFound = errors.New("customer not found")
 	ErrCustomerInactive = errors.New("customer is not active")
 	ErrCurrencyNotFound = errors.New("currency not found")
+	ErrAccountNotFound  = errors.New("account not found")
+	ErrAccountClosed    = errors.New("account is closed")
 	ErrCurrencyInactive = errors.New("currency is not active")
 )
 

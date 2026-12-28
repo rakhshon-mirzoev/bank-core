@@ -249,3 +249,61 @@ func assertNoAccounts(t *testing.T, pool *pgxpool.Pool, customerID int64) {
 		t.Errorf("account count = %d, want 0", count)
 	}
 }
+
+func assertStatus(t *testing.T, pool *pgxpool.Pool, accountID int64, want string) {
+	t.Helper()
+	var got string
+	if err := pool.QueryRow(context.Background(), `SELECT status FROM accounts WHERE id = $1`, accountID).Scan(&got); err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if got != want {
+		t.Errorf("status = %s, want %s", got, want)
+	}
+}
+
+func TestBlockAndUnblock(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	svc := newService(pool)
+	acc, err := svc.OpenAccount(context.Background(), createCustomer(t, pool, "active"), "TJS")
+	if err != nil {
+		t.Fatalf("OpenAccount() error = %v", err)
+	}
+
+	if err := svc.Block(context.Background(), acc.ID); err != nil {
+		t.Fatalf("Block() error = %v", err)
+	}
+	assertStatus(t, pool, acc.ID, model.StatusBlocked)
+
+	if err := svc.Unblock(context.Background(), acc.ID); err != nil {
+		t.Fatalf("Unblock() error = %v", err)
+	}
+	assertStatus(t, pool, acc.ID, model.StatusActive)
+}
+
+func TestBlockRejectsUnknownAccount(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+
+	err := newService(pool).Block(context.Background(), 1<<62)
+	if !errors.Is(err, model.ErrAccountNotFound) {
+		t.Fatalf("Block() error = %v, want ErrAccountNotFound", err)
+	}
+}
+
+func TestUnblockRejectsClosedAccount(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	svc := newService(pool)
+	acc, err := svc.OpenAccount(context.Background(), createCustomer(t, pool, "active"), "TJS")
+	if err != nil {
+		t.Fatalf("OpenAccount() error = %v", err)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE accounts SET status = 'closed' WHERE id = $1`, acc.ID); err != nil {
+		t.Fatalf("close account: %v", err)
+	}
+
+	err = svc.Unblock(context.Background(), acc.ID)
+	if !errors.Is(err, model.ErrAccountClosed) {
+		t.Fatalf("Unblock() error = %v, want ErrAccountClosed", err)
+	}
+	assertStatus(t, pool, acc.ID, model.StatusClosed)
+}
