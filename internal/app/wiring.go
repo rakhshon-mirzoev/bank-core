@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -23,6 +24,7 @@ import (
 	operationhttp "github.com/rakhshon-mirzoev/bank-core/internal/operations/http"
 	operationrepository "github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
 	operationservice "github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
+	"github.com/rakhshon-mirzoev/bank-core/internal/ratelimit"
 	usershttp "github.com/rakhshon-mirzoev/bank-core/internal/users/http"
 	userrepository "github.com/rakhshon-mirzoev/bank-core/internal/users/repository"
 	userservice "github.com/rakhshon-mirzoev/bank-core/internal/users/service"
@@ -111,6 +113,6 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		deposits:  operationhttp.NewDepositHandler(services.deposits, logger),
 		transfers: operationhttp.NewTransferHandler(services.transfers, logger),
 		histories: operationhttp.NewHistoryHandler(services.histories, logger),
-		sessions:  authhttp.NewSessionHandler(services.sessions, logger),
+		sessions:  authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,16 +19,22 @@ type SessionService interface {
 	Logout(ctx context.Context, refreshToken string) error
 }
 
-type SessionHandler struct {
-	s      SessionService
-	logger *slog.Logger
+type LoginLimiter interface {
+	Allow(key string) bool
+	Reset(key string)
 }
 
-func NewSessionHandler(s SessionService, logger *slog.Logger) *SessionHandler {
+type SessionHandler struct {
+	s       SessionService
+	limiter LoginLimiter
+	logger  *slog.Logger
+}
+
+func NewSessionHandler(s SessionService, limiter LoginLimiter, logger *slog.Logger) *SessionHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &SessionHandler{s: s, logger: logger}
+	return &SessionHandler{s: s, limiter: limiter, logger: logger}
 }
 
 type loginRequest struct {
@@ -59,11 +66,18 @@ func (h *SessionHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := loginKey(r, req.Email)
+	if !h.limiter.Allow(key) {
+		httpx.WriteError(w, http.StatusTooManyRequests, "too many login attempts, try again later")
+		return
+	}
+
 	tokens, err := h.s.Login(r.Context(), req.Email, req.Password)
 	if err != nil {
 		h.writeSessionError(w, r, err)
 		return
 	}
+	h.limiter.Reset(key)
 	writeTokens(w, tokens)
 }
 
@@ -120,4 +134,12 @@ func writeTokens(w http.ResponseWriter, t model.Tokens) {
 		RefreshToken:     t.RefreshToken,
 		RefreshExpiresAt: t.RefreshExpiresAt,
 	})
+}
+
+func loginKey(r *http.Request, email string) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	return strings.ToLower(email) + "|" + ip
 }
