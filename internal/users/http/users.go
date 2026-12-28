@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -20,15 +21,20 @@ type Service interface {
 }
 
 type UsersHandler struct {
-	s      Service
-	logger *slog.Logger
+	s       Service
+	limiter RegisterLimiter
+	logger  *slog.Logger
 }
 
-func NewUsersHandler(s Service, logger *slog.Logger) *UsersHandler {
+type RegisterLimiter interface {
+	Allow(key string) bool
+}
+
+func NewUsersHandler(s Service, limiter RegisterLimiter, logger *slog.Logger) *UsersHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &UsersHandler{s: s, logger: logger}
+	return &UsersHandler{s: s, limiter: limiter, logger: logger}
 }
 
 type registerRequest struct {
@@ -92,6 +98,12 @@ func (h *UsersHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := registerKey(r)
+	if !h.limiter.Allow(key) {
+		httpx.WriteError(w, http.StatusTooManyRequests, "too many register attempts, try again later")
+		return
+	}
+
 	user, err := h.s.Register(r.Context(), service.RegisterInput{
 		Email:       req.Email,
 		Password:    req.Password,
@@ -125,4 +137,12 @@ func (h *UsersHandler) Register(w http.ResponseWriter, r *http.Request) {
 		CustomerID: user.CustomerID,
 		CreatedAt:  user.CreatedAt,
 	})
+}
+
+func registerKey(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	return ip
 }
