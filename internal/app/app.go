@@ -88,6 +88,7 @@ func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger)
 	mux.Handle("POST /api/v1/admin/accounts/{id}/unblock", admin(h.accounts.Unblock))
 	mux.Handle("POST /api/v1/admin/customers/{id}/block", admin(h.customers.Block))
 	mux.Handle("POST /api/v1/admin/customers/{id}/unblock", admin(h.customers.Unblock))
+	mux.Handle("PUT /api/v1/admin/exchange-rates/{currency}", admin(h.rates.Set))
 
 	// Порядок важен: RequestID → AccessLog → Recover → mux.
 	return httpx.Chain(mux,
