@@ -41,6 +41,7 @@ var (
 	ErrAccountNotFound      = errors.New("operations: account not found")
 	ErrAccountInactive      = errors.New("operations: account is not active")
 	ErrInvalidAmount        = errors.New("operations: invalid amount")
+	ErrAmountTooSmall       = errors.New("operations: amount is too small to exchange")
 	ErrRecipientNotFound    = errors.New("operations: recipient account not found")
 	ErrRecipientInactive    = errors.New("operations: recipient account is not active")
 	ErrSameAccount          = errors.New("operations: source and destination are the same")
