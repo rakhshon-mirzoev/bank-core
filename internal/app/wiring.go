@@ -15,6 +15,9 @@ import (
 	authrepository "github.com/rakhshon-mirzoev/bank-core/internal/auth/repository"
 	authservice "github.com/rakhshon-mirzoev/bank-core/internal/auth/service"
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
+	currencyhttp "github.com/rakhshon-mirzoev/bank-core/internal/currencies/http"
+	currencyrepository "github.com/rakhshon-mirzoev/bank-core/internal/currencies/repository"
+	currencyservice "github.com/rakhshon-mirzoev/bank-core/internal/currencies/service"
 	customershttp "github.com/rakhshon-mirzoev/bank-core/internal/customers/http"
 	customerrepository "github.com/rakhshon-mirzoev/bank-core/internal/customers/repository"
 	customerservice "github.com/rakhshon-mirzoev/bank-core/internal/customers/service"
@@ -37,6 +40,7 @@ type repositories struct {
 	refresh    *authrepository.RefreshTokenRepository
 	ledger     *ledgerrepository.LedgerRepository
 	operations *operationrepository.OperationRepository
+	rates      *currencyrepository.RateRepository
 	tx         *postgres.TxManager
 }
 
@@ -48,6 +52,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		refresh:    authrepository.NewRefreshTokenRepository(pool),
 		ledger:     ledgerrepository.NewLedgerRepository(pool),
 		operations: operationrepository.NewOperationRepository(pool),
+		rates:      currencyrepository.NewRateRepository(pool),
 		tx:         postgres.NewTxManager(pool),
 	}
 }
@@ -59,6 +64,7 @@ type services struct {
 	deposits  *operationservice.DepositService
 	transfers *operationservice.TransferService
 	exchanges *operationservice.ExchangeService
+	rates     *currencyservice.RateService
 	histories *operationservice.HistoryService
 	sessions  *authservice.SessionService
 	tokens    *auth.TokenManager
@@ -91,6 +97,7 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 		deposits:  operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
 		transfers: operationservice.NewTransferService(repositories.operations, ledger, repositories.tx),
 		exchanges: operationservice.NewExchangeService(repositories.operations, ledger, repositories.tx),
+		rates:     currencyservice.NewRateService(repositories.rates),
 		histories: operationservice.NewHistoryService(repositories.operations),
 		sessions:  sessions,
 		tokens:    tokens,
@@ -104,6 +111,7 @@ type handlers struct {
 	deposits  *operationhttp.DepositHandler
 	transfers *operationhttp.TransferHandler
 	exchanges *operationhttp.ExchangeHandler
+	rates     *currencyhttp.RateHandler
 	histories *operationhttp.HistoryHandler
 	sessions  *authhttp.SessionHandler
 }
@@ -117,6 +125,7 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		transfers: operationhttp.NewTransferHandler(services.transfers, logger),
 		histories: operationhttp.NewHistoryHandler(services.histories, logger),
 		exchanges: operationhttp.NewExchangeHandler(services.exchanges, logger),
+		rates:     currencyhttp.NewRateHandler(services.rates, logger),
 		sessions:  authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
 	}
 }
