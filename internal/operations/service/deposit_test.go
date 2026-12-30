@@ -23,6 +23,7 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/model"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
+	outboxrepository "github.com/rakhshon-mirzoev/bank-core/internal/outbox/repository"
 	"github.com/rakhshon-mirzoev/bank-core/internal/testutil/pgtest"
 )
 
@@ -43,6 +44,10 @@ func TestMain(m *testing.M) {
 		log.Printf("stop test postgres: %v", err)
 	}
 	os.Exit(code)
+}
+
+func newOutbox(pool *pgxpool.Pool) *outboxrepository.OutboxRepository {
+	return outboxrepository.NewOutboxRepository(pool)
 }
 
 func newLedger(pool *pgxpool.Pool) *ledgerservice.LedgerService {

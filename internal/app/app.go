@@ -14,12 +14,14 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	outboxservice "github.com/rakhshon-mirzoev/bank-core/internal/outbox/service"
 	usermodel "github.com/rakhshon-mirzoev/bank-core/internal/users/model"
 )
 
 type App struct {
 	server *http.Server
 	pool   *pgxpool.Pool
+	worker *outboxservice.Worker
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
@@ -53,6 +55,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	return &App{
 		server: server,
 		pool:   pool,
+		worker: newOutboxWorker(repositories, logger),
 	}, nil
 }
 
@@ -99,6 +102,9 @@ func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger)
 }
 
 func (a *App) Run(ctx context.Context) error {
+	stopWorker := a.startWorker(ctx)
+	defer stopWorker()
+
 	serverErr := make(chan error, 1)
 	go func() {
 		serverErr <- a.server.ListenAndServe()
@@ -129,6 +135,21 @@ func (a *App) Run(ctx context.Context) error {
 			return fmt.Errorf("serve HTTP during shutdown: %w", err)
 		}
 		return nil
+	}
+}
+
+func (a *App) startWorker(ctx context.Context) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		a.worker.Run(ctx)
+	}()
+
+	return func() {
+		cancel()
+		<-done
 	}
 }
 

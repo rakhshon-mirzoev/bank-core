@@ -27,6 +27,8 @@ import (
 	operationhttp "github.com/rakhshon-mirzoev/bank-core/internal/operations/http"
 	operationrepository "github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
 	operationservice "github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
+	outboxrepository "github.com/rakhshon-mirzoev/bank-core/internal/outbox/repository"
+	outboxservice "github.com/rakhshon-mirzoev/bank-core/internal/outbox/service"
 	"github.com/rakhshon-mirzoev/bank-core/internal/ratelimit"
 	usershttp "github.com/rakhshon-mirzoev/bank-core/internal/users/http"
 	userrepository "github.com/rakhshon-mirzoev/bank-core/internal/users/repository"
@@ -41,6 +43,7 @@ type repositories struct {
 	ledger     *ledgerrepository.LedgerRepository
 	operations *operationrepository.OperationRepository
 	rates      *currencyrepository.RateRepository
+	outbox     *outboxrepository.OutboxRepository
 	tx         *postgres.TxManager
 }
 
@@ -53,6 +56,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		ledger:     ledgerrepository.NewLedgerRepository(pool),
 		operations: operationrepository.NewOperationRepository(pool),
 		rates:      currencyrepository.NewRateRepository(pool),
+		outbox:     outboxrepository.NewOutboxRepository(pool),
 		tx:         postgres.NewTxManager(pool),
 	}
 }
@@ -95,7 +99,7 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 		customers: customerservice.NewCustomerService(repositories.customers),
 		users:     userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
 		deposits:  operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
-		transfers: operationservice.NewTransferService(repositories.operations, ledger, repositories.tx),
+		transfers: operationservice.NewTransferService(repositories.operations, ledger, repositories.outbox, repositories.tx),
 		exchanges: operationservice.NewExchangeService(repositories.operations, ledger, repositories.tx),
 		rates:     currencyservice.NewRateService(repositories.rates),
 		histories: operationservice.NewHistoryService(repositories.operations),
@@ -128,4 +132,10 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		rates:     currencyhttp.NewRateHandler(services.rates, logger),
 		sessions:  authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
 	}
+}
+
+func newOutboxWorker(repositories repositories, logger *slog.Logger) *outboxservice.Worker {
+	return outboxservice.NewWorker(
+		repositories.outbox, outboxservice.NewLogSender(logger), repositories.tx, time.Second, logger,
+	)
 }
