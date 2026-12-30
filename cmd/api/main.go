@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/app"
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
@@ -34,7 +35,7 @@ func run() error {
 	}
 	level.Set(cfg.LogLevel)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	application, err := app.New(ctx, cfg, logger)
