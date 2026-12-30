@@ -28,6 +28,7 @@ import (
 	operationrepository "github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
 	operationservice "github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
 	outboxrepository "github.com/rakhshon-mirzoev/bank-core/internal/outbox/repository"
+	outboxservice "github.com/rakhshon-mirzoev/bank-core/internal/outbox/service"
 	"github.com/rakhshon-mirzoev/bank-core/internal/ratelimit"
 	usershttp "github.com/rakhshon-mirzoev/bank-core/internal/users/http"
 	userrepository "github.com/rakhshon-mirzoev/bank-core/internal/users/repository"
@@ -131,4 +132,10 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 		rates:     currencyhttp.NewRateHandler(services.rates, logger),
 		sessions:  authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
 	}
+}
+
+func newOutboxWorker(repositories repositories, logger *slog.Logger) *outboxservice.Worker {
+	return outboxservice.NewWorker(
+		repositories.outbox, outboxservice.NewLogSender(logger), repositories.tx, time.Second, logger,
+	)
 }
