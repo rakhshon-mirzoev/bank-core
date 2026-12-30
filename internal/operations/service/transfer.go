@@ -21,11 +21,12 @@ type TransferRepository interface {
 type TransferService struct {
 	r      TransferRepository
 	ledger Ledger
+	outbox Outbox
 	tx     TxManager
 }
 
-func NewTransferService(r TransferRepository, ledger Ledger, tx TxManager) *TransferService {
-	return &TransferService{r: r, ledger: ledger, tx: tx}
+func NewTransferService(r TransferRepository, ledger Ledger, outbox Outbox, tx TxManager) *TransferService {
+	return &TransferService{r: r, ledger: ledger, outbox: outbox, tx: tx}
 }
 
 type TransferInput struct {
@@ -35,6 +36,10 @@ type TransferInput struct {
 	SourceAccountID   int64
 	DestinationNumber string
 	AmountMinor       int64
+}
+
+type Outbox interface {
+	Add(ctx context.Context, eventType string, body any) error
 }
 
 func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model.Operation, error) {
@@ -82,7 +87,16 @@ func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model
 			return err
 		}
 
-		return s.post(ctx, op.ID, source.ID, destination.ID, in.AmountMinor)
+		if err := s.post(ctx, op.ID, source.ID, destination.ID, in.AmountMinor); err != nil {
+			return err
+		}
+
+		return s.outbox.Add(ctx, model.EventTransferReceived, model.TransferReceived{
+			OperationID:  op.ID,
+			CustomerID:   destination.CustomerID,
+			AmountMinor:  in.AmountMinor,
+			CurrencyCode: op.CurrencyCode,
+		})
 	})
 	if err != nil {
 		return model.Operation{}, fmt.Errorf("transfer: %w", err)

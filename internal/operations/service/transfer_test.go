@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
@@ -46,7 +47,7 @@ func fundedAccount(t *testing.T, pool *pgxpool.Pool, amount int64) testAccount {
 }
 
 func transferService(pool *pgxpool.Pool) *service.TransferService {
-	return service.NewTransferService(repository.NewOperationRepository(pool), newLedger(pool), postgres.NewTxManager(pool))
+	return service.NewTransferService(repository.NewOperationRepository(pool), newLedger(pool), newOutbox(pool), postgres.NewTxManager(pool))
 }
 
 func transfer(from, to testAccount, amount int64) service.TransferInput {
@@ -220,4 +221,56 @@ func TestTransferRejectsBlockedCustomer(t *testing.T) {
 	}
 	assertBalance(t, pool, ali, 1000)
 	assertBalance(t, pool, vali, 1000)
+}
+
+func TestTransferAddsOutboxEvent(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 10000), fundedAccount(t, pool, 0)
+	svc := transferService(pool)
+	in := transfer(ali, vali, 3000)
+
+	op, err := svc.Transfer(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Transfer() error = %v", err)
+	}
+	// Повтор с тем же ключом не должен создать второе письмо.
+	if _, err := svc.Transfer(context.Background(), in); err != nil {
+		t.Fatalf("repeated Transfer() error = %v", err)
+	}
+	// Отклонённый перевод не должен оставить письма.
+	if _, err := svc.Transfer(context.Background(), transfer(ali, vali, 7001)); !errors.Is(err, model.ErrInsufficientFunds) {
+		t.Fatalf("Transfer() error = %v, want ErrInsufficientFunds", err)
+	}
+
+	rows, err := pool.Query(context.Background(), `
+		SELECT payload FROM outbox
+		WHERE event_type = $1 AND (payload->>'customer_id')::bigint = $2 AND sent_at IS NULL`,
+		model.EventTransferReceived, vali.customerID)
+	if err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+	events, err := pgx.CollectRows(rows, pgx.RowTo[model.TransferReceived])
+	if err != nil {
+		t.Fatalf("collect events: %v", err)
+	}
+	want := model.TransferReceived{OperationID: op.ID, CustomerID: vali.customerID, AmountMinor: 3000, CurrencyCode: "TJS"}
+	if len(events) != 1 || events[0] != want {
+		t.Errorf("events = %+v, want one %+v", events, want)
+	}
+}
+
+type brokenOutbox struct{}
+
+func (brokenOutbox) Add(context.Context, string, any) error { return errors.New("outbox is down") }
+
+func TestTransferRollsBackWithoutOutboxEvent(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	ali, vali := fundedAccount(t, pool, 10000), fundedAccount(t, pool, 0)
+	svc := service.NewTransferService(repository.NewOperationRepository(pool), newLedger(pool), brokenOutbox{}, postgres.NewTxManager(pool))
+
+	if _, err := svc.Transfer(context.Background(), transfer(ali, vali, 3000)); err == nil {
+		t.Fatal("Transfer() must fail when the event is not saved")
+	}
+	assertBalance(t, pool, ali, 10000)
+	assertBalance(t, pool, vali, 0)
 }
