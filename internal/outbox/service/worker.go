@@ -9,13 +9,18 @@ import (
 )
 
 const (
-	batchSize    = 100
-	batchTimeout = 10 * time.Second
+	batchSize     = 100
+	batchTimeout  = 10 * time.Second
+	maxAttempts   = 12
+	minRetryDelay = 10 * time.Second
+	maxRetryDelay = time.Hour
 )
 
 type Repository interface {
 	LockUnsent(ctx context.Context, limit int) ([]model.Message, error)
 	MarkSent(ctx context.Context, ids []int64) error
+	Retry(ctx context.Context, id int64, delay time.Duration) error
+	GiveUp(ctx context.Context, id int64) error
 }
 
 type Sender interface {
@@ -67,8 +72,9 @@ func (w *Worker) sendBatch(ctx context.Context) error {
 		sent := make([]int64, 0, len(messages))
 		for _, m := range messages {
 			if err := w.sender.Send(ctx, m); err != nil {
-				w.logger.ErrorContext(ctx, "send outbox message", "message_id", m.ID,
-					"event_type", m.EventType, "error", err)
+				if err := w.handleFailure(ctx, m, err); err != nil {
+					return err
+				}
 				continue
 			}
 			sent = append(sent, m.ID)
@@ -79,4 +85,29 @@ func (w *Worker) sendBatch(ctx context.Context) error {
 		return w.r.MarkSent(ctx, sent)
 	})
 
+}
+
+func (w *Worker) handleFailure(ctx context.Context, m model.Message, sendErr error) error {
+	attempt := m.Attempts + 1
+	if attempt >= maxAttempts {
+		w.logger.ErrorContext(ctx, "outbox message failed", "message_id", m.ID,
+			"event_type", m.EventType, "attempt", attempt, "error", sendErr)
+		return w.r.GiveUp(ctx, m.ID)
+	}
+
+	delay := retryDelay(m.Attempts)
+	w.logger.WarnContext(ctx, "outbox message will be retried", "message_id", m.ID,
+		"event_type", m.EventType, "attempt", attempt, "retry_in", delay.String(), "error", sendErr)
+	return w.r.Retry(ctx, m.ID, delay)
+}
+
+func retryDelay(attempts int) time.Duration {
+	delay := minRetryDelay
+	for range attempts {
+		delay *= 2
+		if delay >= maxRetryDelay {
+			return maxRetryDelay
+		}
+	}
+	return delay
 }

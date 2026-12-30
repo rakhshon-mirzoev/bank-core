@@ -130,9 +130,9 @@ func TestTwoWorkersSendEachMessageOnce(t *testing.T) {
 	}
 }
 
-func TestFailedMessageStaysUnsent(t *testing.T) {
+func TestBrokenMessagesDoNotBlockOthers(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
-	addMessages(t, pool, "broken", 1)
+	addMessages(t, pool, "broken", 100)
 	addMessages(t, pool, "test", 1)
 	sender := &fakeSender{count: map[int64]int{}}
 
@@ -140,7 +140,51 @@ func TestFailedMessageStaysUnsent(t *testing.T) {
 	waitSent(t, sender, 1)
 	stop()
 
-	if n := unsent(t, pool); n != 1 {
-		t.Errorf("unsent = %d, want 1: only the broken message must stay", n)
+	// Каждое сломанное пробовали один раз, следующая попытка через 10 секунд.
+	var postponed int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM outbox
+		WHERE event_type = 'broken' AND sent_at IS NULL AND failed_at IS NULL AND attempts = 1
+			AND next_attempt_at BETWEEN now() + interval '1 second' AND now() + interval '10 seconds'`,
+	).Scan(&postponed); err != nil {
+		t.Fatalf("count postponed: %v", err)
+	}
+	if postponed != 100 {
+		t.Errorf("postponed = %d, want 100", postponed)
+	}
+	clearOutbox(t, pool)
+}
+
+func TestWorkerGivesUp(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	addMessages(t, pool, "broken", 1)
+	// Позади 11 неудачных попыток, эта последняя.
+	if _, err := pool.Exec(context.Background(), `UPDATE outbox SET attempts = 11 WHERE event_type = 'broken'`); err != nil {
+		t.Fatal(err)
+	}
+	addMessages(t, pool, "test", 1)
+	sender := &fakeSender{count: map[int64]int{}}
+
+	stop := startWorker(t, pool, sender)
+	waitSent(t, sender, 1)
+	stop()
+
+	var attempts int
+	var failed bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT attempts, failed_at IS NOT NULL FROM outbox WHERE event_type = 'broken'`,
+	).Scan(&attempts, &failed); err != nil {
+		t.Fatalf("read broken message: %v", err)
+	}
+	if attempts != 12 || !failed {
+		t.Errorf("attempts = %d, failed = %v, want 12, true", attempts, failed)
+	}
+	clearOutbox(t, pool)
+}
+
+func clearOutbox(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `DELETE FROM outbox`); err != nil {
+		t.Fatalf("clear outbox: %v", err)
 	}
 }

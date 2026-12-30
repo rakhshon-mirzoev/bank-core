@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,10 +37,10 @@ func (r *OutboxRepository) Add(ctx context.Context, eventType string, payload an
 
 func (r *OutboxRepository) LockUnsent(ctx context.Context, limit int) ([]model.Message, error) {
 	rows, err := postgres.Executor(ctx, r.pool).Query(ctx, `
-		SELECT id, event_type, payload
+		SELECT id, event_type, payload, attempts
 		FROM outbox
-		WHERE sent_at IS NULL
-		ORDER BY ID
+		WHERE sent_at IS NULL AND failed_at IS NULL and next_attempt_at <= now()
+		ORDER BY next_attempt_at, id
 		LIMIT $1
 		FOR UPDATE SKIP LOCKED
 	`, limit)
@@ -59,6 +60,30 @@ func (r *OutboxRepository) MarkSent(ctx context.Context, ids []int64) error {
 	`, ids)
 	if err != nil {
 		return fmt.Errorf("set sent_at outbox messages: %w", err)
+	}
+	return nil
+}
+
+func (r *OutboxRepository) Retry(ctx context.Context, id int64, delay time.Duration) error {
+	_, err := postgres.Executor(ctx, r.pool).Exec(ctx, `
+		UPDATE outbox
+		SET attempts = attempts + 1, next_attempt_at = now() + $2::interval
+		WHERE id = $1
+	`, id, delay)
+	if err != nil {
+		return fmt.Errorf("schedule message retry: %w", err)
+	}
+	return nil
+}
+
+func (r *OutboxRepository) GiveUp(ctx context.Context, id int64) error {
+	_, err := postgres.Executor(ctx, r.pool).Exec(ctx, `
+		UPDATE outbox
+		SET attempts = attempts +1, failed_at = now()
+		WHERE id = $1
+	`, id)
+	if err != nil {
+		return fmt.Errorf("give up on message: %w", err)
 	}
 	return nil
 }
