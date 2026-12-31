@@ -24,6 +24,8 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
 	ledgerrepository "github.com/rakhshon-mirzoev/bank-core/internal/ledger/repository"
 	ledgerservice "github.com/rakhshon-mirzoev/bank-core/internal/ledger/service"
+	notificationrepository "github.com/rakhshon-mirzoev/bank-core/internal/notifications/repository"
+	notificationservice "github.com/rakhshon-mirzoev/bank-core/internal/notifications/service"
 	operationhttp "github.com/rakhshon-mirzoev/bank-core/internal/operations/http"
 	operationrepository "github.com/rakhshon-mirzoev/bank-core/internal/operations/repository"
 	operationservice "github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
@@ -36,42 +38,45 @@ import (
 )
 
 type repositories struct {
-	accounts   *accountrepository.AccountRepository
-	customers  *customerrepository.CustomersRepository
-	users      *userrepository.UserRepository
-	refresh    *authrepository.RefreshTokenRepository
-	ledger     *ledgerrepository.LedgerRepository
-	operations *operationrepository.OperationRepository
-	rates      *currencyrepository.RateRepository
-	outbox     *outboxrepository.OutboxRepository
-	tx         *postgres.TxManager
+	accounts      *accountrepository.AccountRepository
+	customers     *customerrepository.CustomersRepository
+	users         *userrepository.UserRepository
+	refresh       *authrepository.RefreshTokenRepository
+	ledger        *ledgerrepository.LedgerRepository
+	operations    *operationrepository.OperationRepository
+	rates         *currencyrepository.RateRepository
+	outbox        *outboxrepository.OutboxRepository
+	notifications *notificationrepository.NotificationRepository
+	tx            *postgres.TxManager
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
 	return repositories{
-		accounts:   accountrepository.NewAccountRepository(pool),
-		customers:  customerrepository.NewCustomersRepository(pool),
-		users:      userrepository.NewUserRepository(pool),
-		refresh:    authrepository.NewRefreshTokenRepository(pool),
-		ledger:     ledgerrepository.NewLedgerRepository(pool),
-		operations: operationrepository.NewOperationRepository(pool),
-		rates:      currencyrepository.NewRateRepository(pool),
-		outbox:     outboxrepository.NewOutboxRepository(pool),
-		tx:         postgres.NewTxManager(pool),
+		accounts:      accountrepository.NewAccountRepository(pool),
+		customers:     customerrepository.NewCustomersRepository(pool),
+		users:         userrepository.NewUserRepository(pool),
+		refresh:       authrepository.NewRefreshTokenRepository(pool),
+		ledger:        ledgerrepository.NewLedgerRepository(pool),
+		operations:    operationrepository.NewOperationRepository(pool),
+		rates:         currencyrepository.NewRateRepository(pool),
+		outbox:        outboxrepository.NewOutboxRepository(pool),
+		notifications: notificationrepository.NewNotificationRepository(pool),
+		tx:            postgres.NewTxManager(pool),
 	}
 }
 
 type services struct {
-	accounts  *accountservice.AccountService
-	customers *customerservice.CustomerService
-	users     *userservice.UserService
-	deposits  *operationservice.DepositService
-	transfers *operationservice.TransferService
-	exchanges *operationservice.ExchangeService
-	rates     *currencyservice.RateService
-	histories *operationservice.HistoryService
-	sessions  *authservice.SessionService
-	tokens    *auth.TokenManager
+	accounts      *accountservice.AccountService
+	customers     *customerservice.CustomerService
+	users         *userservice.UserService
+	deposits      *operationservice.DepositService
+	transfers     *operationservice.TransferService
+	exchanges     *operationservice.ExchangeService
+	rates         *currencyservice.RateService
+	histories     *operationservice.HistoryService
+	sessions      *authservice.SessionService
+	notifications *notificationservice.NotificationService
+	tokens        *auth.TokenManager
 }
 
 func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.Logger) (services, error) {
@@ -95,16 +100,17 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 	ledger := ledgerservice.NewLedgerService(repositories.ledger, repositories.tx)
 
 	return services{
-		accounts:  accountservice.NewAccountService(repositories.accounts, repositories.tx),
-		customers: customerservice.NewCustomerService(repositories.customers),
-		users:     userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
-		deposits:  operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
-		transfers: operationservice.NewTransferService(repositories.operations, ledger, repositories.outbox, repositories.tx),
-		exchanges: operationservice.NewExchangeService(repositories.operations, ledger, repositories.tx),
-		rates:     currencyservice.NewRateService(repositories.rates),
-		histories: operationservice.NewHistoryService(repositories.operations),
-		sessions:  sessions,
-		tokens:    tokens,
+		accounts:      accountservice.NewAccountService(repositories.accounts, repositories.tx),
+		customers:     customerservice.NewCustomerService(repositories.customers),
+		users:         userservice.NewUserService(repositories.users, repositories.customers, repositories.tx),
+		deposits:      operationservice.NewDepositService(repositories.operations, ledger, repositories.tx),
+		transfers:     operationservice.NewTransferService(repositories.operations, ledger, repositories.outbox, repositories.tx),
+		exchanges:     operationservice.NewExchangeService(repositories.operations, ledger, repositories.tx),
+		rates:         currencyservice.NewRateService(repositories.rates),
+		histories:     operationservice.NewHistoryService(repositories.operations),
+		notifications: notificationservice.NewNotificationService(repositories.notifications),
+		sessions:      sessions,
+		tokens:        tokens,
 	}, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,16 +15,18 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	notificationkafka "github.com/rakhshon-mirzoev/bank-core/internal/notifications/kafka"
 	outboxkafka "github.com/rakhshon-mirzoev/bank-core/internal/outbox/kafka"
 	outboxservice "github.com/rakhshon-mirzoev/bank-core/internal/outbox/service"
 	usermodel "github.com/rakhshon-mirzoev/bank-core/internal/users/model"
 )
 
 type App struct {
-	server *http.Server
-	pool   *pgxpool.Pool
-	worker *outboxservice.Worker
-	sender *outboxkafka.Sender
+	server   *http.Server
+	pool     *pgxpool.Pool
+	worker   *outboxservice.Worker
+	sender   *outboxkafka.Sender
+	consumer *notificationkafka.Consumer
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
@@ -60,11 +63,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		return nil, err
 	}
 
+	consumer, err := notificationkafka.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.TransfersTopic, services.notifications, logger)
+	if err != nil {
+		sender.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	return &App{
-		server: server,
-		pool:   pool,
-		worker: newOutboxWorker(repositories, sender, logger),
-		sender: sender,
+		server:   server,
+		pool:     pool,
+		worker:   newOutboxWorker(repositories, sender, logger),
+		sender:   sender,
+		consumer: consumer,
 	}, nil
 }
 
@@ -111,7 +122,7 @@ func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger)
 }
 
 func (a *App) Run(ctx context.Context) error {
-	stopWorker := a.startWorker(ctx)
+	stopWorker := a.startBackground(ctx)
 	defer stopWorker()
 
 	serverErr := make(chan error, 1)
@@ -147,22 +158,21 @@ func (a *App) Run(ctx context.Context) error {
 	}
 }
 
-func (a *App) startWorker(ctx context.Context) func() {
+func (a *App) startBackground(ctx context.Context) func() {
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
 
-	go func() {
-		defer close(done)
-		a.worker.Run(ctx)
-	}()
+	var wg sync.WaitGroup
+	wg.Go(func() { a.worker.Run(ctx) })
+	wg.Go(func() { a.consumer.Run(ctx) })
 
 	return func() {
 		cancel()
-		<-done
+		wg.Wait()
 	}
 }
 
 func (a *App) Close() {
+	a.consumer.Close()
 	a.sender.Close()
 	a.pool.Close()
 }
