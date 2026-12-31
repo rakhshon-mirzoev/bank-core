@@ -134,8 +134,8 @@ func newHandlers(services services, logger *slog.Logger) handlers {
 	}
 }
 
-func newOutboxWorker(repositories repositories, logger *slog.Logger) *outboxservice.Worker {
+func newOutboxWorker(repositories repositories, sender outboxservice.Sender, logger *slog.Logger) *outboxservice.Worker {
 	return outboxservice.NewWorker(
-		repositories.outbox, outboxservice.NewLogSender(logger), repositories.tx, time.Second, logger,
+		repositories.outbox, sender, repositories.tx, time.Second, logger,
 	)
 }

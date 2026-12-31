@@ -14,6 +14,7 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/config"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/httpx"
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
+	outboxkafka "github.com/rakhshon-mirzoev/bank-core/internal/outbox/kafka"
 	outboxservice "github.com/rakhshon-mirzoev/bank-core/internal/outbox/service"
 	usermodel "github.com/rakhshon-mirzoev/bank-core/internal/users/model"
 )
@@ -22,6 +23,7 @@ type App struct {
 	server *http.Server
 	pool   *pgxpool.Pool
 	worker *outboxservice.Worker
+	sender *outboxkafka.Sender
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
@@ -52,10 +54,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		IdleTimeout:       60 * time.Second,
 	}
 
+	sender, err := outboxkafka.NewSender(cfg.Kafka.Brokers, cfg.Kafka.TransfersTopic)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+
 	return &App{
 		server: server,
 		pool:   pool,
-		worker: newOutboxWorker(repositories, logger),
+		worker: newOutboxWorker(repositories, sender, logger),
+		sender: sender,
 	}, nil
 }
 
@@ -154,6 +163,7 @@ func (a *App) startWorker(ctx context.Context) func() {
 }
 
 func (a *App) Close() {
+	a.sender.Close()
 	a.pool.Close()
 }
 

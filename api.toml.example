@@ -25,3 +25,7 @@ issuer = "bank-core"
 audience = "bank-core-api"
 access_ttl = "15m"
 refresh_ttl = "720h"         # 30 дней
+
+[kafka]
+brokers = ["localhost:9092"]
+transfers_topic = "transfers"

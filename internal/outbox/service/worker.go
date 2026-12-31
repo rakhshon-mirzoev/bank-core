@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -71,7 +72,12 @@ func (w *Worker) sendBatch(ctx context.Context) error {
 
 		sent := make([]int64, 0, len(messages))
 		for _, m := range messages {
-			if err := w.sender.Send(ctx, m); err != nil {
+			err := w.sender.Send(ctx, m)
+			if errors.Is(err, model.ErrUnavailable) {
+				w.logger.WarnContext(ctx, "outbox destination is unavailable", "message_id", m.ID, "error", err)
+				break
+			}
+			if err != nil {
 				if err := w.handleFailure(ctx, m, err); err != nil {
 					return err
 				}

@@ -244,7 +244,8 @@ func TestTransferAddsOutboxEvent(t *testing.T) {
 
 	rows, err := pool.Query(context.Background(), `
 		SELECT payload FROM outbox
-		WHERE event_type = $1 AND (payload->>'customer_id')::bigint = $2 AND sent_at IS NULL`,
+		WHERE event_type = $1 AND (payload->>'customer_id')::bigint = $2 AND sent_at IS NULL
+			AND message_key = payload->>'customer_id'`,
 		model.EventTransferReceived, vali.customerID)
 	if err != nil {
 		t.Fatalf("read outbox: %v", err)
@@ -261,7 +262,9 @@ func TestTransferAddsOutboxEvent(t *testing.T) {
 
 type brokenOutbox struct{}
 
-func (brokenOutbox) Add(context.Context, string, any) error { return errors.New("outbox is down") }
+func (brokenOutbox) Add(context.Context, string, string, any) error {
+	return errors.New("outbox is down")
+}
 
 func TestTransferRollsBackWithoutOutboxEvent(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)

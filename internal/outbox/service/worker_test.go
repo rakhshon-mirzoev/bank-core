@@ -3,11 +3,13 @@ package service_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,14 +42,19 @@ func TestMain(m *testing.M) {
 }
 
 // fakeSender запоминает отправленное и не может отправить письма типа "broken".
+// Пока down включён, на письме типа "closed" получатель недоступен.
 type fakeSender struct {
 	mu    sync.Mutex
 	count map[int64]int
+	down  atomic.Bool
 }
 
 func (s *fakeSender) Send(_ context.Context, m model.Message) error {
 	if m.EventType == "broken" {
 		return errors.New("cannot send")
+	}
+	if m.EventType == "closed" && s.down.Load() {
+		return fmt.Errorf("%w: test", model.ErrUnavailable)
 	}
 	time.Sleep(time.Millisecond)
 	s.mu.Lock()
@@ -80,11 +87,11 @@ func startWorker(t *testing.T, pool *pgxpool.Pool, sender service.Sender) (stop 
 	return stop
 }
 
-func addMessages(t *testing.T, pool *pgxpool.Pool, eventType string, n int) {
+func addMessages(t *testing.T, pool *pgxpool.Pool, eventType, key string, n int) {
 	t.Helper()
 	repo := repository.NewOutboxRepository(pool)
 	for i := range n {
-		if err := repo.Add(context.Background(), eventType, map[string]int{"n": i}); err != nil {
+		if err := repo.Add(context.Background(), eventType, key, map[string]int{"n": i}); err != nil {
 			t.Fatalf("Add() error = %v", err)
 		}
 	}
@@ -112,7 +119,7 @@ func unsent(t *testing.T, pool *pgxpool.Pool) int {
 
 func TestTwoWorkersSendEachMessageOnce(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
-	addMessages(t, pool, "test", 300)
+	addMessages(t, pool, "test", "test", 300)
 	sender := &fakeSender{count: map[int64]int{}}
 
 	stopFirst, stopSecond := startWorker(t, pool, sender), startWorker(t, pool, sender)
@@ -132,8 +139,8 @@ func TestTwoWorkersSendEachMessageOnce(t *testing.T) {
 
 func TestBrokenMessagesDoNotBlockOthers(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
-	addMessages(t, pool, "broken", 100)
-	addMessages(t, pool, "test", 1)
+	addMessages(t, pool, "broken", "key", 100)
+	addMessages(t, pool, "test", "key", 1)
 	sender := &fakeSender{count: map[int64]int{}}
 
 	stop := startWorker(t, pool, sender)
@@ -155,14 +162,53 @@ func TestBrokenMessagesDoNotBlockOthers(t *testing.T) {
 	clearOutbox(t, pool)
 }
 
+// Получатель пропал посреди пачки: ушедшее отмечено, остальные ждут и попытки не тратят.
+func TestUnavailableDoesNotSpendAttempts(t *testing.T) {
+	pool := pgtest.NewPool(t, env.AppDSN)
+	addMessages(t, pool, "test", "key", 2)
+	addMessages(t, pool, "closed", "key", 1)
+	addMessages(t, pool, "test", "key", 1)
+	sender := &fakeSender{count: map[int64]int{}}
+	sender.down.Store(true)
+
+	stop := startWorker(t, pool, sender)
+	waitSent(t, sender, 2)
+	time.Sleep(100 * time.Millisecond) // за это время курьер зайдёт ещё много раз
+	stop()
+
+	var waiting int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM outbox
+		WHERE sent_at IS NULL AND failed_at IS NULL AND attempts = 0 AND next_attempt_at <= now()`,
+	).Scan(&waiting); err != nil {
+		t.Fatalf("count waiting: %v", err)
+	}
+	if waiting != 2 || sender.total() != 2 {
+		t.Errorf("waiting = %d, sent = %d, want 2 and 2", waiting, sender.total())
+	}
+
+	sender.down.Store(false)
+	stop = startWorker(t, pool, sender)
+	waitSent(t, sender, 4)
+	stop()
+	for id, n := range sender.count {
+		if n != 1 {
+			t.Errorf("message %d sent %d times, want 1", id, n)
+		}
+	}
+	if n := unsent(t, pool); n != 0 {
+		t.Errorf("unsent = %d, want 0", n)
+	}
+}
+
 func TestWorkerGivesUp(t *testing.T) {
 	pool := pgtest.NewPool(t, env.AppDSN)
-	addMessages(t, pool, "broken", 1)
+	addMessages(t, pool, "broken", "key", 1)
 	// Позади 11 неудачных попыток, эта последняя.
 	if _, err := pool.Exec(context.Background(), `UPDATE outbox SET attempts = 11 WHERE event_type = 'broken'`); err != nil {
 		t.Fatal(err)
 	}
-	addMessages(t, pool, "test", 1)
+	addMessages(t, pool, "test", "key", 1)
 	sender := &fakeSender{count: map[int64]int{}}
 
 	stop := startWorker(t, pool, sender)
