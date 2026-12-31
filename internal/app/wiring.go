@@ -24,6 +24,7 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/infrastructure/postgres"
 	ledgerrepository "github.com/rakhshon-mirzoev/bank-core/internal/ledger/repository"
 	ledgerservice "github.com/rakhshon-mirzoev/bank-core/internal/ledger/service"
+	notificationhttp "github.com/rakhshon-mirzoev/bank-core/internal/notifications/http"
 	notificationrepository "github.com/rakhshon-mirzoev/bank-core/internal/notifications/repository"
 	notificationservice "github.com/rakhshon-mirzoev/bank-core/internal/notifications/service"
 	operationhttp "github.com/rakhshon-mirzoev/bank-core/internal/operations/http"
@@ -115,28 +116,30 @@ func newServices(cfg config.AuthConfig, repositories repositories, logger *slog.
 }
 
 type handlers struct {
-	accounts  *accounthttp.AccountHandler
-	customers *customershttp.CustomersHandler
-	users     *usershttp.UsersHandler
-	deposits  *operationhttp.DepositHandler
-	transfers *operationhttp.TransferHandler
-	exchanges *operationhttp.ExchangeHandler
-	rates     *currencyhttp.RateHandler
-	histories *operationhttp.HistoryHandler
-	sessions  *authhttp.SessionHandler
+	accounts      *accounthttp.AccountHandler
+	customers     *customershttp.CustomersHandler
+	users         *usershttp.UsersHandler
+	deposits      *operationhttp.DepositHandler
+	transfers     *operationhttp.TransferHandler
+	exchanges     *operationhttp.ExchangeHandler
+	rates         *currencyhttp.RateHandler
+	histories     *operationhttp.HistoryHandler
+	notifications *notificationhttp.NotificationHandler
+	sessions      *authhttp.SessionHandler
 }
 
 func newHandlers(services services, logger *slog.Logger) handlers {
 	return handlers{
-		accounts:  accounthttp.NewAccountHandler(services.accounts, logger),
-		customers: customershttp.NewCustomersHandler(services.customers, logger),
-		users:     usershttp.NewUsersHandler(services.users, ratelimit.New(10, time.Hour), logger),
-		deposits:  operationhttp.NewDepositHandler(services.deposits, logger),
-		transfers: operationhttp.NewTransferHandler(services.transfers, logger),
-		histories: operationhttp.NewHistoryHandler(services.histories, logger),
-		exchanges: operationhttp.NewExchangeHandler(services.exchanges, logger),
-		rates:     currencyhttp.NewRateHandler(services.rates, logger),
-		sessions:  authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
+		accounts:      accounthttp.NewAccountHandler(services.accounts, logger),
+		customers:     customershttp.NewCustomersHandler(services.customers, logger),
+		users:         usershttp.NewUsersHandler(services.users, ratelimit.New(10, time.Hour), logger),
+		deposits:      operationhttp.NewDepositHandler(services.deposits, logger),
+		transfers:     operationhttp.NewTransferHandler(services.transfers, logger),
+		histories:     operationhttp.NewHistoryHandler(services.histories, logger),
+		exchanges:     operationhttp.NewExchangeHandler(services.exchanges, logger),
+		rates:         currencyhttp.NewRateHandler(services.rates, logger),
+		sessions:      authhttp.NewSessionHandler(services.sessions, ratelimit.New(5, 5*time.Minute), logger),
+		notifications: notificationhttp.NewNotificationHandler(services.notifications, logger),
 	}
 }
 

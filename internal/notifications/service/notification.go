@@ -11,6 +11,8 @@ import (
 
 type Repository interface {
 	Create(ctx context.Context, n model.Notification) error
+	List(ctx context.Context, customerID int64, cursor *int64, limit int) ([]model.Notification, error)
+	MarkRead(ctx context.Context, id, customerID int64) error
 }
 
 type NotificationService struct {
@@ -40,4 +42,22 @@ func (s *NotificationService) Handle(ctx context.Context, e model.Event) error {
 		Type:       e.Type,
 		Data:       e.Payload,
 	})
+}
+
+func (s *NotificationService) List(ctx context.Context, customerID int64, cursor *int64, limit int) (model.Page, error) {
+	notifications, err := s.r.List(ctx, customerID, cursor, limit+1)
+	if err != nil {
+		return model.Page{}, err
+	}
+
+	page := model.Page{Items: notifications}
+	if len(notifications) > limit {
+		page.Items = notifications[:limit]
+		page.NextCursor = &page.Items[limit-1].ID
+	}
+	return page, nil
+}
+
+func (s *NotificationService) MarkRead(ctx context.Context, id, customerID int64) error {
+	return s.r.MarkRead(ctx, id, customerID)
 }

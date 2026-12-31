@@ -136,3 +136,66 @@ func TestHandleDatabaseError(t *testing.T) {
 		t.Errorf("Handle() error = %v, want a retryable error", err)
 	}
 }
+
+func TestListAndMarkRead(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewPool(t, env.AppDSN)
+	svc := service.NewNotificationService(repository.NewNotificationRepository(pool))
+	ali, vali := newCustomer(t, pool), newCustomer(t, pool)
+
+	empty, err := svc.List(ctx, vali, nil, 2)
+	if err != nil || empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != nil {
+		t.Fatalf("empty List() = %+v, %v, want an empty page", empty, err)
+	}
+
+	base := time.Now().UnixNano()
+	for i := range int64(3) {
+		if err := svc.Handle(ctx, received(base+i, vali)); err != nil {
+			t.Fatalf("Handle() error = %v", err)
+		}
+	}
+	if err := svc.Handle(ctx, received(base+3, ali)); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+
+	first, err := svc.List(ctx, vali, nil, 2)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(first.Items) != 2 || first.NextCursor == nil || first.Items[0].MessageID != base+2 || first.Items[1].MessageID != base+1 {
+		t.Fatalf("first page = %+v, want two newest and a cursor", first)
+	}
+	second, err := svc.List(ctx, vali, first.NextCursor, 2)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(second.Items) != 1 || second.NextCursor != nil || second.Items[0].MessageID != base {
+		t.Fatalf("second page = %+v, want the oldest one without a cursor", second)
+	}
+
+	id := second.Items[0].ID
+	readAt := func() *time.Time {
+		t.Helper()
+		page, err := svc.List(ctx, vali, nil, 3)
+		if err != nil || len(page.Items) != 3 {
+			t.Fatalf("List() = %+v, %v", page, err)
+		}
+		return page.Items[2].ReadAt
+	}
+	if err := svc.MarkRead(ctx, id, ali); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("foreign MarkRead() error = %v, want ErrNotFound", err)
+	}
+	if got := readAt(); got != nil {
+		t.Errorf("read_at = %v after a foreign request, want nil", got)
+	}
+	if err := svc.MarkRead(ctx, id, vali); err != nil {
+		t.Fatalf("MarkRead() error = %v", err)
+	}
+	was := readAt()
+	if err := svc.MarkRead(ctx, id, vali); err != nil {
+		t.Fatalf("repeated MarkRead() error = %v", err)
+	}
+	if now := readAt(); was == nil || now == nil || !now.Equal(*was) {
+		t.Errorf("read_at changed from %v to %v", was, now)
+	}
+}

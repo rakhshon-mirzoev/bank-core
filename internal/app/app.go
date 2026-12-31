@@ -103,6 +103,8 @@ func routes(h handlers, tokens auth.TokenParser, db pinger, logger *slog.Logger)
 	mux.Handle("POST /api/v1/me/transfers", customer(h.transfers.Create))
 	mux.Handle("POST /api/v1/me/exchanges", customer(h.exchanges.Create))
 	mux.Handle("GET /api/v1/me/accounts/{id}/operations", customer(h.histories.List))
+	mux.Handle("GET /api/v1/me/notifications", customer(h.notifications.List))
+	mux.Handle("POST /api/v1/me/notifications/{id}/read", customer(h.notifications.MarkRead))
 
 	mux.Handle("POST /api/v1/admin/customers", admin(h.customers.CreateCustomer))
 	mux.Handle("POST /api/v1/admin/customers/{id}/accounts", admin(h.accounts.OpenForCustomer))
