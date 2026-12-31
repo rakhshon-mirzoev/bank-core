@@ -6,9 +6,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 )
 
-const maxBodyBytes = 1 << 20
+const (
+	defaultPageLimit = 20
+	maxPageLimit     = 100
+	maxBodyBytes     = 1 << 20
+)
 
 type ErrorResponse struct {
 	Error string `json:"error"`
@@ -38,4 +44,25 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 
 func WriteError(w http.ResponseWriter, status int, msg string) {
 	WriteJSON(w, status, ErrorResponse{Error: msg})
+}
+
+const PageError = "limit must be 1..100, cursor must be a positive number"
+
+func PageParams(q url.Values) (limit int, cursor *int64, ok bool) {
+	limit = defaultPageLimit
+	if s := q.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > maxPageLimit {
+			return 0, nil, false
+		}
+		limit = n
+	}
+	if s := q.Get("cursor"); s != "" {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || n < 1 {
+			return 0, nil, false
+		}
+		cursor = &n
+	}
+	return limit, cursor, true
 }

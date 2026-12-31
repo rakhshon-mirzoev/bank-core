@@ -21,14 +21,14 @@ func NewOutboxRepository(pool *pgxpool.Pool) *OutboxRepository {
 	return &OutboxRepository{pool: pool}
 }
 
-func (r *OutboxRepository) Add(ctx context.Context, eventType string, payload any) error {
+func (r *OutboxRepository) Add(ctx context.Context, eventType, key string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal %s event: %w", eventType, err)
 	}
 	_, err = postgres.Executor(ctx, r.pool).Exec(ctx, `
-		INSERT INTO outbox (event_type, payload) VALUES ($1, $2)
-	`, eventType, body)
+		INSERT INTO outbox (event_type, message_key, payload) VALUES ($1, $2, $3)
+	`, eventType, key, body)
 	if err != nil {
 		return fmt.Errorf("add %s event to outbox: %w", eventType, err)
 	}
@@ -37,7 +37,7 @@ func (r *OutboxRepository) Add(ctx context.Context, eventType string, payload an
 
 func (r *OutboxRepository) LockUnsent(ctx context.Context, limit int) ([]model.Message, error) {
 	rows, err := postgres.Executor(ctx, r.pool).Query(ctx, `
-		SELECT id, event_type, payload, attempts
+		SELECT id, event_type, payload, attempts, message_key
 		FROM outbox
 		WHERE sent_at IS NULL AND failed_at IS NULL and next_attempt_at <= now()
 		ORDER BY next_attempt_at, id

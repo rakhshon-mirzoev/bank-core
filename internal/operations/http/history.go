@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	"github.com/rakhshon-mirzoev/bank-core/internal/auth"
@@ -13,30 +12,6 @@ import (
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/model"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/service"
 )
-
-const (
-	defaultHistoryLimit = 20
-	maxHistoryLimit     = 100
-)
-
-func pageParams(q url.Values) (limit int, cursor *int64, ok bool) {
-	limit = defaultHistoryLimit
-	if s := q.Get("limit"); s != "" {
-		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 || n > maxHistoryLimit {
-			return 0, nil, false
-		}
-		limit = n
-	}
-	if s := q.Get("cursor"); s != "" {
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || n < 1 {
-			return 0, nil, false
-		}
-		cursor = &n
-	}
-	return limit, cursor, true
-}
 
 type HistoryService interface {
 	History(ctx context.Context, in service.HistoryInput) (model.HistoryPage, error)
@@ -66,9 +41,9 @@ func (h *HistoryHandler) List(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid account id")
 		return
 	}
-	limit, cursor, ok := pageParams(r.URL.Query())
+	limit, cursor, ok := httpx.PageParams(r.URL.Query())
 	if !ok {
-		httpx.WriteError(w, http.StatusBadRequest, "limit must be 1..100, cursor must be a positive number")
+		httpx.WriteError(w, http.StatusBadRequest, httpx.PageError)
 		return
 	}
 

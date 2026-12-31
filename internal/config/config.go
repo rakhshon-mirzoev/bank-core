@@ -12,10 +12,16 @@ import (
 )
 
 type Config struct {
-	Port     string     `toml:"port"`
-	LogLevel slog.Level `toml:"log_level"`
-	DB       DBConfig   `toml:"db"`
-	Auth     AuthConfig `toml:"auth"`
+	Port     string      `toml:"port"`
+	LogLevel slog.Level  `toml:"log_level"`
+	DB       DBConfig    `toml:"db"`
+	Auth     AuthConfig  `toml:"auth"`
+	Kafka    KafkaConfig `toml:"kafka"`
+}
+
+type KafkaConfig struct {
+	Brokers        []string `toml:"brokers"`
+	TransfersTopic string   `toml:"transfers_topic"`
 }
 
 type AuthConfig struct {
@@ -132,6 +138,14 @@ func (c *Config) validate() error {
 	}
 	if c.Auth.AccessTTL <= 0 || c.Auth.RefreshTTL <= c.Auth.AccessTTL {
 		errs = append(errs, errors.New("auth: need 0 < access_ttl < refresh_ttl"))
+	}
+
+	if len(c.Kafka.Brokers) == 0 {
+		errs = append(errs, errors.New("kafka: brokers are required"))
+	}
+
+	if c.Kafka.TransfersTopic == "" {
+		errs = append(errs, errors.New("kafka: transfers_topic is required"))
 	}
 
 	return errors.Join(errs...)

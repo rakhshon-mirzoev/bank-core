@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	ledgermodel "github.com/rakhshon-mirzoev/bank-core/internal/ledger/model"
 	"github.com/rakhshon-mirzoev/bank-core/internal/operations/model"
@@ -39,7 +40,7 @@ type TransferInput struct {
 }
 
 type Outbox interface {
-	Add(ctx context.Context, eventType string, body any) error
+	Add(ctx context.Context, eventType, key string, body any) error
 }
 
 func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model.Operation, error) {
@@ -91,7 +92,7 @@ func (s *TransferService) Transfer(ctx context.Context, in TransferInput) (model
 			return err
 		}
 
-		return s.outbox.Add(ctx, model.EventTransferReceived, model.TransferReceived{
+		return s.outbox.Add(ctx, model.EventTransferReceived, strconv.FormatInt(destination.CustomerID, 10), model.TransferReceived{
 			OperationID:  op.ID,
 			CustomerID:   destination.CustomerID,
 			AmountMinor:  in.AmountMinor,
